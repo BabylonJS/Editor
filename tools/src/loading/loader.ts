@@ -19,6 +19,8 @@ import { applyRenderingConfigurations } from "./rendering";
 import { _applyScriptsForObject } from "./script/apply";
 import { _preloadScriptsAssets } from "./script/preload";
 
+import { registerGeometryDecoder } from "./draco/geometry";
+
 import { registerMeshParser } from "./mesh";
 import { registerAudioParser } from "./sound";
 import { registerTextureParser } from "./texture";
@@ -141,6 +143,8 @@ export async function loadScene(rootUrl: string, sceneFilename: string, scene: S
 	scene.loadingTexturesQuality = options?.texturesQuality ?? scene.loadingQuality;
 	scene.loadingShadowsQuality = options?.shadowsQuality ?? scene.loadingQuality;
 	scene.loadingLodsQuality = options?.lodsQuality ?? scene.loadingQuality;
+
+	registerGeometryDecoder(scene);
 
 	registerMeshParser();
 	registerAudioParser();

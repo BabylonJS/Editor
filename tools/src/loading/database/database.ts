@@ -33,6 +33,13 @@ export async function createAndOpenDatabase(name: string, urlToScene: string) {
 	return database;
 }
 
+/**
+ * Code (JavaScript and WebAssembly) must never be stored in the database.
+ * Babylon.js can request such files using the offline provider of the scene without being asked to. For example, the default Draco decoder
+ * (DracoDecoder.Default) loads "draco_decoder_gltf.wasm" using "Tools.LoadFileAsync", which uses the offline provider of the last created scene.
+ */
+const codeFilesRegex = /\.(js|mjs|cjs|wasm)($|[?#])/i;
+
 interface _IVersionObjectStore {
 	url: string;
 	version: number;
@@ -208,7 +215,8 @@ export class Database implements IOfflineProvider {
 		errorCallback?: () => void,
 		useArrayBuffer?: boolean
 	): Promise<void> {
-		if (!this._database) {
+		// Calling the error callback makes Babylon.js load the file using the network (ie. the files of the Draco decoder).
+		if (!this._database || codeFilesRegex.test(url)) {
 			return errorCallback?.();
 		}
 
@@ -258,6 +266,10 @@ export class Database implements IOfflineProvider {
 	public async saveFile(url: string, useArrayBuffer: boolean, progress?: (data: ILoadFileProgressEvent) => void): Promise<void> {
 		if (!this._database) {
 			throw new Error("Database is not available");
+		}
+
+		if (codeFilesRegex.test(url)) {
+			throw new Error(`JavaScript and WebAssembly files can't be stored in the database: "${url}".`);
 		}
 
 		const data = await loadFile(url, useArrayBuffer ? "arraybuffer" : "text", progress);

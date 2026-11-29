@@ -24,6 +24,7 @@ Legend:
 
 ## Meshes and geometry
 
+- **Partial**: Draco decoder (geometries compressed using the `--draco` option of `babylonjs-editor-cli`). `setupDracoDecoder` only accepts the URLs of the files of the decoder: Babylon Lite has no `DracoDecoder` class.
 - **Missing**: skeletons and skinned meshes. Babylon Lite creates skeletons only when loading glTF files: the skinned meshes of the editor scenes are displayed in their bind pose, the bones are not animated and `AdvancedAssetContainerInstantiatedEntries.skeletons` is always empty.
 - **Emulated**: instanced meshes (`InstancedMesh`). Babylon Lite has no instanced mesh: each instance is a clone sharing the geometry (GPU buffers) and the material of its source mesh, available through `mesh.sourceMesh` and identified by `isInstancedMesh`. There is no GPU instancing: each instance is a draw call. Thin instances are supported.
 - **Emulated**: levels of detail. The mesh to display is selected each frame using the distance to the camera, the same way Babylon.js does (`getLOD`). As with Babylon.js, the screen coverages (`lodCoverages`) are ignored. Use `getMeshLodLevels` / `setMeshLodLevelDistance` instead of `getLODLevels`.

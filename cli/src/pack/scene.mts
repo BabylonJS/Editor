@@ -1,4 +1,5 @@
-import { join, basename, extname } from "node:path/posix";
+import { join, basename, dirname, extname } from "node:path/posix";
+import { setImmediate } from "node:timers/promises";
 
 import fs, { pathExists } from "fs-extra";
 
@@ -12,6 +13,7 @@ import { getExtractedTextureOutputPath } from "./assets/texture.mjs";
 import { extractNodeParticleSystemSetTextures, extractParticleSystemTextures } from "./assets/particle-system.mjs";
 
 import { configureMeshBinaryInfo } from "./geometry.mjs";
+import { compressGeometry, createGeometryFile, createRawGeometry, getDracoCompressionMode, IDracoEncoder, IPackedGeometry, isCompressedGeometry } from "./draco/draco.mjs";
 
 export interface ICreateBabylonSceneOptions {
 	buildTime: number;
@@ -25,6 +27,11 @@ export interface ICreateBabylonSceneOptions {
 
 	mergeDecals?: boolean;
 	mergeGeometries?: boolean;
+
+	/**
+	 * Defines the reference to the encoder used to compress the geometries. Geometries are not compressed if null.
+	 */
+	dracoEncoder: IDracoEncoder | null;
 
 	config: any;
 	directories: Awaited<ReturnType<typeof readSceneDirectories>>;
@@ -717,78 +724,73 @@ export async function createBabylonScene(options: ICreateBabylonSceneOptions) {
 		scene.environmentTexture = scene.environmentTexture.name;
 	}
 
-	// Manage usedfiles
+	// Group meshes sharing the same geometry
+	const geometryGroups: { buffer: Buffer; meshes: any[] }[] = [];
+
+	for (const { buffer, mesh } of collectedGeometries) {
+		const existingGroup = geometryGroups.find((group) => isSameArray<ArrayBufferLike>(group.buffer, buffer));
+		if (existingGroup) {
+			existingGroup.meshes.push(mesh);
+		} else {
+			geometryGroups.push({ buffer, meshes: [mesh] });
+		}
+	}
+
+	// Pack geometries
+	const mergedGeometries: IPackedGeometry[] = [];
+	const compressedGeometryFiles = new Map<string, Buffer>();
+
+	const morphedMeshIds = new Set<string>(morphTargetManagers.map((manager) => manager.meshId));
+
+	let reusedGeometriesCount = 0;
+	let compressedGeometriesCount = 0;
+
+	for (const { buffer, meshes } of geometryGroups) {
+		const mesh = meshes[0];
+
+		let geometry = createRawGeometry(buffer, mesh._binaryInfo);
+
+		if (options.dracoEncoder) {
+			geometry = compressGeometry(options.dracoEncoder, buffer, mesh._binaryInfo, getDracoCompressionMode(meshes, morphedMeshIds));
+
+			// Compressing is synchronous, let the spinner or UI be updated.
+			await setImmediate();
+		}
+
+		mesh._binaryInfo = geometry.binaryInfo;
+
+		const isCompressed = isCompressedGeometry(geometry);
+		if (isCompressed) {
+			++compressedGeometriesCount;
+		}
+
+		if (options.mergeGeometries) {
+			configureMeshBinaryInfo(mesh, geometriesOffset);
+			geometriesOffset += geometry.byteLength;
+
+			mergedGeometries.push(geometry);
+		} else if (isCompressed) {
+			compressedGeometryFiles.set(basename(mesh.delayLoadingFile), createGeometryFile([geometry]));
+		}
+
+		if (meshes.length > 1) {
+			reusedGeometriesCount += meshes.length;
+
+			for (let i = 1, len = meshes.length; i < len; ++i) {
+				meshes[i]._binaryInfo = mesh._binaryInfo;
+				meshes[i].delayLoadingFile = mesh.delayLoadingFile;
+			}
+		}
+	}
+
+	// Manage usedfiles. Must be done once geometries have been grouped to not export the geometry files that are not used anymore.
 	const usedFiles = await collectUsedAssetsForScene(scene, options.publicDir);
 	usedFiles.push(`${options.sceneName}.babylon`);
 
-	const geometryFiles = usedFiles.filter((file) => extname(file).toLowerCase() === ".babylonbinarymeshdata").map((file) => basename(file));
-
-	const sameArrays = new Map<Buffer, any[]>();
-
-	for (let i = 0, iLen = collectedGeometries.length; i < iLen; ++i) {
-		const a = collectedGeometries[i];
-
-		for (let j = i + 1, jLen = collectedGeometries.length; j < jLen; ++j) {
-			const b = collectedGeometries[j];
-
-			if (isSameArray<ArrayBufferLike>(a.buffer, b.buffer)) {
-				// Search for existing mesh
-				let foundMesh = false;
-				for (const [, meshes] of sameArrays.entries()) {
-					if (meshes.includes(b.mesh)) {
-						foundMesh = true;
-						break;
-					}
-				}
-
-				if (foundMesh) {
-					continue;
-				}
-
-				if (!sameArrays.has(a.buffer)) {
-					sameArrays.set(a.buffer, [a.mesh]);
-				}
-
-				sameArrays.get(a.buffer)!.push(b.mesh);
-			}
-		}
-	}
-
-	const finalGeometryBuffers: Buffer[] = [];
-
-	if (options.mergeGeometries) {
-		for (const data of collectedGeometries) {
-			if (sameArrays.has(data.buffer)) {
-				continue;
-			}
-
-			const configuredBinaryInfo = configureMeshBinaryInfo(data.mesh, geometriesOffset);
-			geometriesOffset += configuredBinaryInfo.offset;
-
-			finalGeometryBuffers.push(data.buffer);
-		}
-	}
-
-	let reusedGeometriesCount = 0;
-
-	for (const [buffer, meshes] of sameArrays.entries()) {
-		reusedGeometriesCount += meshes.length;
-
-		if (meshes.length > 0) {
-			if (options.mergeGeometries) {
-				const configuredBinaryInfo = configureMeshBinaryInfo(meshes[0], geometriesOffset);
-				geometriesOffset += configuredBinaryInfo.offset;
-
-				finalGeometryBuffers.push(buffer);
-			}
-
-			const binaryInfo = meshes[0]._binaryInfo;
-			for (let i = 1, len = meshes.length; i < len; ++i) {
-				meshes[i]._binaryInfo = binaryInfo;
-				meshes[i].delayLoadingFile = meshes[0].delayLoadingFile;
-			}
-		}
-	}
+	// Morph targets share the same extension but are located in their own folder.
+	const geometryFiles = usedFiles
+		.filter((file) => extname(file).toLowerCase() === ".babylonbinarymeshdata" && basename(dirname(file)) !== "morphTargets")
+		.map((file) => basename(file));
 
 	// Write final scene file.
 	const sceneDestination = join(options.publicDir, `${options.sceneName}.babylon`);
@@ -801,13 +803,11 @@ export async function createBabylonScene(options: ICreateBabylonSceneOptions) {
 
 	// Write final geometry file
 	if (geometriesPath) {
-		const totalLength = finalGeometryBuffers.reduce((acc, buffer) => acc + buffer.length, 0);
-
 		const geometriesFolder = join(options.publicDir, options.sceneName);
 		await fs.ensureDir(geometriesFolder);
 
 		const geometriesDestination = join(geometriesFolder, basename(geometriesPath));
-		await fs.writeFile(geometriesDestination, Buffer.concat(finalGeometryBuffers, totalLength));
+		await fs.writeFile(geometriesDestination, createGeometryFile(mergedGeometries));
 
 		options.exportedAssets.push(geometriesDestination);
 	}
@@ -839,5 +839,7 @@ export async function createBabylonScene(options: ICreateBabylonSceneOptions) {
 		usedFiles,
 		geometryFiles,
 		reusedGeometriesCount,
+		compressedGeometryFiles,
+		compressedGeometriesCount,
 	};
 }

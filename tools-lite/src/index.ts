@@ -3,6 +3,9 @@ export * from "./tools/augmentations";
 export * from "./loading/loader";
 export * from "./loading/material";
 
+export * from "./loading/draco/geometry";
+export * from "./loading/draco/draco";
+
 export * from "./loading/container/container";
 export * from "./loading/container/entries";
 

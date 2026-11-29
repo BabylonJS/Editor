@@ -14,6 +14,7 @@ import { createBabylonScene } from "./scene.mjs";
 import { createScriptsFile } from "./scripts.mjs";
 import { createAssets } from "./assets/assets.mjs";
 import { createGeometryFiles } from "./geometry.mjs";
+import { createDracoEncoder } from "./draco/draco.mjs";
 
 export type PackStepType = "assets" | "scenes" | "scripts" | "upload";
 
@@ -29,6 +30,9 @@ export interface IPackOptions {
 
 	mergeDecals?: boolean;
 	mergeGeometries?: boolean;
+
+	draco?: boolean;
+	dracoPositionBits?: number;
 
 	onProgress?: (progress: number) => void;
 	onStepChanged?: (step: PackStepType, detail?: IPackStepDetails) => void;
@@ -118,8 +122,12 @@ export async function pack(projectDir: string, options: IPackOptions) {
 		// Catch silently.
 	}
 
+	// Create geometries encoder
+	const dracoEncoder = options.draco ? await createDracoEncoder(options.dracoPositionBits) : null;
+
 	// Pack scenes
 	let totalReusedGeometriesCount = 0;
+	let totalCompressedGeometriesCount = 0;
 
 	const scenesUsedFiles: Record<string, string[]> = {};
 
@@ -178,11 +186,13 @@ export async function pack(projectDir: string, options: IPackOptions) {
 			sceneFile,
 			sceneName,
 			buildTime,
+			dracoEncoder,
 			exportedAssets,
 			babylonjsEditorToolsVersion,
 		});
 
 		totalReusedGeometriesCount += sceneFiles.reusedGeometriesCount;
+		totalCompressedGeometriesCount += sceneFiles.compressedGeometriesCount;
 
 		scenesUsedFiles[`${sceneName}.scene`] = sceneFiles.usedFiles.map((asset) => asset.replace(publicDir + "/", ""));
 
@@ -272,6 +282,10 @@ export async function pack(projectDir: string, options: IPackOptions) {
 		// Performance
 		if (totalReusedGeometriesCount > 0) {
 			console.log(chalk.green(`Total reused geometries: ${totalReusedGeometriesCount}`));
+		}
+
+		if (totalCompressedGeometriesCount > 0) {
+			console.log(chalk.green(`Total geometries compressed using Draco: ${totalCompressedGeometriesCount}`));
 		}
 	}
 }
