@@ -2,6 +2,8 @@ import { SceneContext } from "@babylonjs/lite";
 
 import { loadFile } from "../tools/request";
 
+import { decodeGeometryFile, isCompressedGeometryFile } from "./draco/geometry";
+
 /**
  * Defines the geometry data of a mesh loaded from an editor scene, either from the inline arrays of the serialized
  * mesh or from its binary geometry file (`.babylonbinarymeshdata`).
@@ -31,6 +33,14 @@ export interface ISubMeshData {
 const binaryFilesCache = new WeakMap<SceneContext, Map<string, Promise<ArrayBuffer>>>();
 
 /**
+ * Loads the geometry file located at the given url. The file is decoded if it has been compressed by the CLI using the "--draco" option.
+ */
+async function loadGeometryFile(url: string): Promise<ArrayBuffer> {
+	const buffer = await loadFile(url, "arraybuffer");
+	return isCompressedGeometryFile(buffer) ? decodeGeometryFile(buffer) : buffer;
+}
+
+/**
  * Loads the binary file located at the given url, sharing the request with all the meshes using the same file
  * (the editor can merge the geometries of a scene in a single file).
  */
@@ -43,7 +53,7 @@ function loadBinaryFile(scene: SceneContext, url: string): Promise<ArrayBuffer> 
 
 	let promise = cache.get(url);
 	if (!promise) {
-		promise = loadFile(url, "arraybuffer");
+		promise = loadGeometryFile(url);
 		cache.set(url, promise);
 	}
 

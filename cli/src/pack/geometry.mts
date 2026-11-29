@@ -8,7 +8,10 @@ export interface ICreateGeometryFilesOptions {
 	sceneFile: string;
 	sceneName: string;
 	publicDir: string;
+
 	geometryFiles: string[];
+	compressedGeometryFiles: Map<string, Buffer>;
+
 	exportedAssets: string[];
 	babylonjsEditorToolsVersion: string;
 
@@ -24,7 +27,14 @@ export async function createGeometryFiles(options: ICreateGeometryFilesOptions) 
 		await Promise.all(
 			options.geometryFiles.map(async (file) => {
 				const destination = join(options.publicDir, options.sceneName, file);
-				await fs.copyFile(join(options.sceneFile, "geometries", file), destination);
+				const compressedGeometryFile = options.compressedGeometryFiles.get(file);
+
+				if (compressedGeometryFile) {
+					await fs.writeFile(destination, compressedGeometryFile);
+				} else {
+					await fs.copyFile(join(options.sceneFile, "geometries", file), destination);
+				}
+
 				options.exportedAssets.push(destination);
 			})
 		);

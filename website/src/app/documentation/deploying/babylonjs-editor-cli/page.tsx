@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { CodeBlock, CustomLink, DocPage, DocHeading, DocVideo } from "../../components";
 import { getDocMetadata } from "../../config";
 
-import { ciExample, installing, pack, packageJson } from "./scripts";
+import { ciExample, draco, dracoPositionBits, installing, pack, packageJson, setupDracoDecoderInstance, setupDracoDecoderUrls } from "./scripts";
 
 export const metadata: Metadata = getDocMetadata("/documentation/deploying/babylonjs-editor-cli");
 
@@ -78,6 +78,48 @@ export default function UsingBabylonJSEditorCLIPage() {
 			<p>Here is a simple example on how the CI/CD pipeline could look like:</p>
 
 			<CodeBlock language="bash" code={ciExample} />
+
+			<DocHeading level={2}>Compressing geometries</DocHeading>
+
+			<p>
+				Geometries can be compressed using <CustomLink href="https://google.github.io/draco/">Draco</CustomLink> in order to reduce the size of the files to download:
+			</p>
+
+			<CodeBlock language="bash" code={draco} />
+
+			<p>
+				Geometries are automatically decoded when the scene is loaded using <b>loadScene</b> of <b>babylonjs-editor-tools</b> or <b>babylonjs-editor-tools-lite</b>. This
+				option can be combined with <b>--merge-geometries</b>.
+			</p>
+
+			<p>
+				By default, the files of the decoder are loaded from the CDN of Babylon.js. To host the files of the decoder yourself, copy <b>draco_wasm_wrapper_gltf.js</b> and{" "}
+				<b>draco_decoder_gltf.wasm</b> from the <b>assets/Draco</b> folder of the <b>@babylonjs/core</b> package to the location of your choice and provide their relative
+				or absolute URLs before loading the scene:
+			</p>
+
+			<CodeBlock language="typescript" code={setupDracoDecoderUrls} />
+
+			<p>
+				Using <b>babylonjs-editor-tools</b>, an existing instance of <b>DracoDecoder</b> can also be provided:
+			</p>
+
+			<CodeBlock language="typescript" code={setupDracoDecoderInstance} />
+
+			<div className="flex flex-col gap-2">
+				<p>What to know before using this option:</p>
+
+				<ul className="list-disc pl-6 space-y-1">
+					<li>
+						using <b>babylonjs-editor-tools</b>, it requires <b>@babylonjs/core</b> v9.13.0 or higher.
+					</li>
+					<li>the order of vertices and triangles may change. Scripts must not rely on hard-coded indices of vertices.</li>
+					<li>meshes having morph targets are not compressed.</li>
+					<li>the compression is lossy. If gaps become visible between adjacent meshes, increase the precision of the positions (14 bits by default):</li>
+				</ul>
+			</div>
+
+			<CodeBlock language="bash" code={dracoPositionBits} />
 		</DocPage>
 	);
 }

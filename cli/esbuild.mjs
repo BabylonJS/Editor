@@ -36,6 +36,8 @@ const mainBuildOptions = {
 	loader: {
 		".mts": "ts",
 	},
+	// Loads its ".wasm" file from its own folder: must not be bundled.
+	external: ["draco3dgltf"],
 	keepNames: true,
 	minify: !isWatch,
 	plugins: [replaceImportMetaDirname],
