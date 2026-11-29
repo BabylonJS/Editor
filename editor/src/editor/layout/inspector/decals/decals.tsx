@@ -38,6 +38,7 @@ export class EditorDecalsInspector extends Component<IEditorDecalsInspectorProps
 	private _mouseMoveListener: ((event: MouseEvent) => void) | null = null;
 	private _mouseDownListener: ((event: MouseEvent) => void) | null = null;
 	private _mouseUpListener: ((event: MouseEvent) => void) | null = null;
+	private _mouseWheelListener: ((event: WheelEvent) => void) | null = null;
 
 	private _keyDownListener: ((event: KeyboardEvent) => void) | null = null;
 	private _keyUpListener: ((event: KeyboardEvent) => void) | null = null;
@@ -66,7 +67,7 @@ export class EditorDecalsInspector extends Component<IEditorDecalsInspectorProps
 				{this._getMaterialDragAndDropComponent()}
 
 				{this.state.material && (
-					<EditorInspectorSectionField title="Options">
+					<EditorInspectorSectionField key={Tools.RandomId()} title="Options">
 						<EditorInspectorNumberField
 							object={decalsConfiguration.size}
 							property="x"
@@ -123,6 +124,13 @@ export class EditorDecalsInspector extends Component<IEditorDecalsInspectorProps
 			})
 		);
 
+		canvas.addEventListener(
+			"wheel",
+			(this._mouseWheelListener = (ev) => {
+				this._handleMouseWheel(ev);
+			})
+		);
+
 		document.addEventListener(
 			"keydown",
 			(this._keyDownListener = (ev) => {
@@ -160,6 +168,7 @@ export class EditorDecalsInspector extends Component<IEditorDecalsInspectorProps
 		canvas.removeEventListener("mousemove", this._mouseMoveListener!);
 		canvas.removeEventListener("pointerdown", this._mouseDownListener!);
 		canvas.removeEventListener("pointerup", this._mouseUpListener!);
+		canvas.removeEventListener("wheel", this._mouseWheelListener!);
 
 		document.removeEventListener("keydown", this._keyDownListener!);
 		document.removeEventListener("keyup", this._keyUpListener!);
@@ -278,8 +287,29 @@ export class EditorDecalsInspector extends Component<IEditorDecalsInspectorProps
 		}
 	}
 
+	private _handleMouseWheel(event: WheelEvent): void {
+		if (!this.state.material || !this.state.ctrlOrMetaKeyDown) {
+			return;
+		}
+
+		if (event.shiftKey) {
+			decalsConfiguration.angle += event.deltaY * -0.001;
+		} else {
+			decalsConfiguration.size.x += event.deltaY * -0.1;
+			decalsConfiguration.size.y += event.deltaY * -0.1;
+			decalsConfiguration.size.z += event.deltaY * -0.1;
+		}
+
+		this.forceUpdate();
+		this._disposeTemporaryDecalMesh();
+
+		if (EditorDecalsInspector._lastPickedMesh && EditorDecalsInspector._lastPickPosition) {
+			this._handleUpdateCurrentDecalMesh();
+		}
+	}
+
 	private _handleUpdateCurrentDecalMesh(): void {
-		if (!EditorDecalsInspector._lastPickedMesh || !EditorDecalsInspector._lastPickPosition || !this.state.material || !this.state.ctrlOrMetaKeyDown) {
+		if (!EditorDecalsInspector._lastPickedMesh || !EditorDecalsInspector._lastPickPosition || !this.state.material) {
 			return;
 		}
 
