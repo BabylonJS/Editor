@@ -374,55 +374,66 @@ export class EditorGraph extends Component<IEditorGraphProps, IEditorGraphState>
 			this._playRefreshIntervalId = null;
 		}
 
-		this.setState({ playScene }, async () => {
-			if (playScene) {
-				this._lastSelectedNodes = this.getSelectedNodes();
-				this._lastInspectorNode = this.props.editor.layout.inspector.state.editedObject;
-				this._lastAnimationsNode = this.props.editor.layout.animations.state.animatable;
-				this._lastGizmoNode = this.props.editor.layout.preview.gizmo.attachedNode ?? this.props.editor.layout.preview.gizmo.attachedSprite;
-			}
-
-			await this.refresh();
-
-			if (playScene) {
-				this._forEachNode(this.state.nodes, (n) => {
-					n.isSelected = false;
-				});
-
-				this.state.nodes[0]!.isSelected = true;
-
-				this._playRefreshIntervalId = window.setInterval(() => {
-					if (this.state.autoRefreshPlayScene) {
-						this.refresh();
-					}
-				}, 1000);
-			} else {
-				this._forEachNode(this.state.nodes, (n) => {
-					if (this._lastSelectedNodes.find((s) => s.nodeData === n.nodeData)) {
-						n.isSelected = true;
-					} else {
-						n.isSelected = false;
-					}
-				});
-
-				if (this._lastInspectorNode) {
-					this.props.editor.layout.inspector.setEditedObject(this._lastInspectorNode);
-				}
-
-				if (this._lastAnimationsNode) {
-					this.props.editor.layout.animations.setEditedObject(this._lastAnimationsNode);
-				}
-
-				if (this._lastGizmoNode) {
-					this.props.editor.layout.preview.gizmo.setAttachedObject(this._lastGizmoNode);
-				}
-
-				this._lastSelectedNodes = [];
-			}
-
-			this.setState({
-				nodes: this.state.nodes,
+		return new Promise<void>((resolve) => {
+			this.setState({ playScene }, async () => {
+				await this._onPlaySceneChanged(playScene);
+				resolve();
 			});
+		});
+	}
+
+	private async _onPlaySceneChanged(playScene: Scene | null): Promise<void> {
+		if (playScene) {
+			this._lastSelectedNodes = this.getSelectedNodes();
+			if (!this._lastSelectedNodes.length && this.state.nodes.length > 0) {
+				this._lastSelectedNodes = [this.state.nodes[0]!];
+			}
+
+			this._lastInspectorNode = this.props.editor.layout.inspector.state.editedObject;
+			this._lastAnimationsNode = this.props.editor.layout.animations.state.animatable;
+			this._lastGizmoNode = this.props.editor.layout.preview.gizmo.attachedNode ?? this.props.editor.layout.preview.gizmo.attachedSprite;
+		}
+
+		await this.refresh();
+
+		if (playScene) {
+			this._forEachNode(this.state.nodes, (n) => {
+				n.isSelected = false;
+			});
+
+			this.state.nodes[0]!.isSelected = true;
+
+			this._playRefreshIntervalId = window.setInterval(() => {
+				if (this.state.autoRefreshPlayScene) {
+					this.refresh();
+				}
+			}, 1000);
+		} else {
+			this._forEachNode(this.state.nodes, (n) => {
+				if (this._lastSelectedNodes.find((s) => s.nodeData === n.nodeData)) {
+					n.isSelected = true;
+				} else {
+					n.isSelected = false;
+				}
+			});
+
+			if (this._lastInspectorNode) {
+				this.props.editor.layout.inspector.setEditedObject(this._lastInspectorNode);
+			}
+
+			if (this._lastAnimationsNode) {
+				this.props.editor.layout.animations.setEditedObject(this._lastAnimationsNode);
+			}
+
+			if (this._lastGizmoNode) {
+				this.props.editor.layout.preview.gizmo.setAttachedObject(this._lastGizmoNode);
+			}
+
+			this._lastSelectedNodes = [];
+		}
+
+		this.setState({
+			nodes: this.state.nodes,
 		});
 	}
 

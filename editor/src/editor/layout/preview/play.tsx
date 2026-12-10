@@ -439,9 +439,10 @@ export class EditorPreviewPlayComponent extends Component<IEditorPreviewPlayComp
 			isLoading: false,
 		});
 
-		this.props.editor.layout.graph.setPlayScene(scene);
-		this.props.editor.layout.inspector.setEditedObject(scene);
-		this.props.editor.layout.animations.setEditedObject(scene);
+		this.props.editor.layout.graph.setPlayScene(scene).then(() => {
+			this.props.editor.layout.inspector.setEditedObject(scene);
+			this.props.editor.layout.animations.setEditedObject(scene);
+		});
 
 		this.setState({
 			loading: false,
