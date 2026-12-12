@@ -542,14 +542,12 @@ export class EditorGraph extends Component<IEditorGraphProps, IEditorGraphState>
 			},
 			() => this._scrollToNode(treeNodeId)
 		);
-	}
 
-	/**
-	 * Returns whether or not the given node is selected in the graph.
-	 * @param nodeData defines the reference to the node data to check.
-	 */
-	public isNodeSelected(nodeData: any): boolean {
-		return this.getSelectedNodes().find((n) => n.nodeData === nodeData) !== undefined;
+		this.props.editor.layout.preview.selectionOutlineLayer.clearSelection();
+
+		if (isAbstractMesh(node)) {
+			this.props.editor.layout.preview.selectionOutlineLayer.addSelection(node);
+		}
 	}
 
 	/**
@@ -572,6 +570,18 @@ export class EditorGraph extends Component<IEditorGraphProps, IEditorGraphState>
 			},
 			() => this._scrollToNode(treeNodeId)
 		);
+
+		if (isAbstractMesh(node)) {
+			this.props.editor.layout.preview.selectionOutlineLayer.addSelection(node);
+		}
+	}
+
+	/**
+	 * Returns whether or not the given node is selected in the graph.
+	 * @param nodeData defines the reference to the node data to check.
+	 */
+	public isNodeSelected(nodeData: any): boolean {
+		return this.getSelectedNodes().find((n) => n.nodeData === nodeData) !== undefined;
 	}
 
 	/**
@@ -681,17 +691,18 @@ export class EditorGraph extends Component<IEditorGraphProps, IEditorGraphState>
 				this.refresh();
 
 				waitNextAnimationFrame().then(() => {
-					const firstNode = newNodes[0] ?? null;
-					if (firstNode) {
-						this.props.editor.layout.graph.setSelectedNode(firstNode);
-
-						if (isNode(firstNode) || isSprite(firstNode)) {
-							this.props.editor.layout.preview.gizmo.setAttachedObject(firstNode);
+					newNodes.forEach((node, index) => {
+						if (index === 0) {
+							this.setSelectedNode(node);
+							this.props.editor.layout.inspector.setEditedObject(node);
+							this.props.editor.layout.animations.setEditedObject(node);
+							if (isNode(node) || isSprite(node)) {
+								this.props.editor.layout.preview.gizmo.setAttachedObject(node);
+							}
+						} else {
+							this.addToSelectedNodes(node);
 						}
-					}
-
-					this.props.editor.layout.inspector.setEditedObject(firstNode);
-					this.props.editor.layout.animations.setEditedObject(firstNode);
+					});
 				});
 			},
 			undo: () => {

@@ -573,7 +573,7 @@ export class EditorPreview extends Component<IEditorPreviewProps, IEditorPreview
 
 		_GetAudioEngine(null).listener.attach(this.camera);
 
-		this.gizmo = new EditorPreviewGizmo(this.scene);
+		this.gizmo = new EditorPreviewGizmo(this.props.editor);
 		this.gizmo.setSnapPreferences(this.state.gizmoSnap);
 
 		this.selectionOutlineLayer = new SelectionOutlineLayer("selectionOutline", this.scene);
