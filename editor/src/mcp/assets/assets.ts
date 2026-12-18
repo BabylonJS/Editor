@@ -24,6 +24,7 @@ const ASSET_TYPE_EXTENSIONS: Record<string, string[]> = {
 	particle: ["npss"],
 	json: ["json"],
 	navmesh: ["navmesh"],
+	cinematic: ["cinematic"],
 };
 
 /**

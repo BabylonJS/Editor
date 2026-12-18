@@ -12,13 +12,17 @@ export function registerCameraTools(server: McpServer): void {
 			title: "Create camera",
 			description:
 				"Create a camera (free, arcrotate or universal). Positions/targets are in centimeters. " +
+				"By default it doesn't see further than 100 meters (`maxZ: 10000`), which hides the sky and the far parts of large scenes: give it the `maxZ` of the other cameras of the scene (`get_node`) in `options`. " +
 				"Use `set_active_camera` afterwards to make it the scene's active camera. A well-placed camera also improves `get_screenshot` framing.",
 			inputSchema: z.object({
 				type: z.enum(["free", "arcrotate", "universal"]).describe("The camera type."),
 				name: z.string().optional().describe("Name for the new camera."),
 				position: z.array(z.number()).length(3).optional().describe("World position `[x,y,z]` in centimeters."),
 				target: z.array(z.number()).length(3).optional().describe("Target point `[x,y,z]` the camera looks at, in centimeters."),
-				options: z.record(z.string(), z.any()).optional().describe("Extra camera options (e.g. `{ fov, minZ, maxZ, radius, alpha, beta }`)."),
+				options: z
+					.record(z.string(), z.any())
+					.optional()
+					.describe("Other properties of the camera, e.g. `{ fov, minZ, maxZ }`, and `{ alpha, beta, radius }` for an arcrotate camera (they replace its position)."),
 			}),
 		},
 		async (args): Promise<CallToolResult> => callTextTool("create_camera", args)

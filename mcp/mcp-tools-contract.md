@@ -105,7 +105,7 @@ Decals are meshes built with `MeshBuilder.CreateDecal` (`localMode`, `cullBackFa
 
 | endpoint | description | input | output |
 |---|---|---|---|
-| `create_camera` | Create a camera. Reuse `editor/src/project/add/camera.ts`. | `{ type: "free"|"arcrotate"|"universal", name?, position?, target?, options?: object }` | created node summary |
+| `create_camera` | Create a camera. Reuse `editor/src/project/add/camera.ts`. `options` are set last, like `set_node_properties` (dotted paths): `fov`, `minZ`, `maxZ`, and `alpha`, `beta`, `radius` for an arcrotate camera. | `{ type: "free"|"arcrotate"|"universal", name?, position?, target?, options?: object }` | created node summary |
 | `set_active_camera` | Set the scene active camera. Routes through the preview's camera switch so per-camera post-processes are saved/restored. | `{ nodeId?, nodeName? }` | `{ activeCamera }` |
 
 ### Camera post-processes / rendering pipelines
@@ -132,7 +132,7 @@ Per-camera effects. **Post-processes are per-camera**, so configuring one switch
 
 | endpoint | description | input | output |
 |---|---|---|---|
-| `list_assets` | List project assets, optionally filtered by type. Include whether an `editor_preview.png` exists for the containing folder. | `{ type?: "texture"|"cube-texture"|"mesh"|"sound"|"material"|"particle"|"json"|"navmesh", folder?: string }` | `{ assets: [{ name, path, type, hasPreview }] }` |
+| `list_assets` | List project assets, optionally filtered by type. Include whether an `editor_preview.png` exists for the containing folder. | `{ type?: "texture"|"cube-texture"|"mesh"|"sound"|"material"|"particle"|"json"|"navmesh"|"cinematic", folder?: string }` | `{ assets: [{ name, path, type, hasPreview }] }` |
 | `get_asset_preview` | Return the folder `editor_preview.(png/jpg/bmp)` or a generated thumbnail as base64 (image tool). | `{ path }` | `{ imageBase64, mimeType }` |
 | `instantiate_mesh_asset` | Load a mesh asset (`.glb/.gltf/.babylon/.fbx`) into the scene = drag'n'drop equivalent (auto x100 scale for glTF per spec). Reuse `editor/src/editor/layout/preview/import/*`. A single imported root is linked to its asset (`metadata.editorSourceAsset`) so it is imported again in place when the asset changes. | `{ path, name?, parentId?, position? }` | `{ rootNodeId, createdNodes: [nodeSummary] }` |
 | `import_asset` | Copy a file from anywhere on disk into `assets/` (or `assets/<folder>`). Never replaces an existing asset unless `overwrite` (a free name is used instead); the external buffers/images of a `.gltf` are copied with it in a folder of their own. Replacing an asset reloads the scene elements using it. | `{ sourcePath, folder?, name?, overwrite? }` | `{ path, absolutePath, resources: string[], reloaded }` |
@@ -168,6 +168,38 @@ For `create_animation`, infer the Babylon `ANIMATIONTYPE_*` from the resolved cu
 | `stop_animation_group` | Stop a playing animation group, or all groups when `name` is omitted. | `{ name? }` | `{ stopped: true }` |
 | `create_animation` | Author a keyframe `AnimationGroup` targeting a node property (e.g. a door opening = animate `rotation.y`). Builds a Babylon `Animation` from `keys`, wraps it in a named group, adds it to the scene. | `{ nodeId?, nodeName?, name, targetProperty: string, framesPerSecond?: number (default 60), loopMode?: "cycle"|"constant"|"relative", keys: [{ frame: number, value: number | [number,number,number] }] }` | `{ name, from, to, targetedAnimationCount }` |
 | `delete_animation_group` | Remove an animation group from the scene (disposes it). | `{ name }` | `{ deleted: true }` |
+
+### Cinematics (`.cinematic` assets, edited in the Cinematic Editor)
+
+A cinematic is a list of sequences played one after the other, each with its tracks (`tools/src/cinematic/typings.ts`). The tools edit the cinematic held by the Cinematic Editor (`editor/src/editor/layout/cinematic/editor.tsx`), never the file: the user sees the changes live, undoes them with Ctrl+Z (one step per call) and saves them. Editor side: `editor/src/mcp/cinematics/`.
+
+- **Which cinematic**: `path`, opened when it isn't, or the last opened one. `openCinematic` (`editor/src/editor/layout/cinematic/open.tsx`) is also what the assets browser calls: a file only has one editor, a second one would miss the changes of the first and overwrite them when saved. Cinematics opened for a previous scene are ignored, their nodes are disposed.
+- **Sequences** are found by name, or by index from 0 (names given by the user may not be unique).
+- **Frames** are at 60 per second whatever `outputFramesPerSecond` is (`generateCinematicAnimationGroup` always uses 60), relative to the start of their sequence.
+- **Tracks** are found by what they animate, so setting a track adds it or changes it. Keys, clips and events replace the ones of the track or, with `merge`, the ones at the same frames; `removeFrames` removes some. The current keys are copied, never modified: undo puts them back.
+- **Keys** are `{ frame, value, tangent?, inTangent?, outTangent? }`. Two keys at the same frame are a cut (`ICinematicKeyCut`), and are described the same way. `tangent` is a preset of the curves (`applyKeyTangentMode`), computed once all the keys are set, the straight ones first. Frames are compared with a tolerance, as they are rounded when described. Quaternions also take Euler angles and have no tangents.
+- **Order**: the `position` track of a node goes before its `target` one. A camera turns to its target from where it is: the other way around, it uses its previous position.
+- **Refused**: `rotation` of a node that has a `rotationQuaternion` (it has no effect), the lights of the ClusteredLightContainer (`parseCinematic` of the editor doesn't find them when the file is opened), a post-process the active camera doesn't have, and any change while the game plays (undo is disabled, `assertNotPlaying`).
+- Editing doesn't move the scene: `set_cinematic_time` does, like the tracker.
+- **Missing tracks**: the editor drops the tracks whose node isn't in the scene when it opens a file. Opening and reading report them (`missingTrackCount`, `warning`): saving would lose them. The tracks of the post-processes are kept even when the active camera doesn't have them, they are just not previewed.
+
+| endpoint | description | input | output |
+|---|---|---|---|
+| `create_cinematic` | Create the asset under `assets/` (free name) and open it. | `{ name, folder?, sequences?: string[], outputFramesPerSecond? }` | description |
+| `open_cinematic` | Show a cinematic in the Cinematic Editor. | `{ path? }` | description |
+| `get_cinematic` | Read a cinematic as it is edited, or the file without opening it. Tracks are summarized, except the ones of the given `sequence`. `view` is what the user has in front of them (`null` when not open). Allowed while the game plays. | `{ path?, sequence? }` | description with `tracks` |
+| `save_cinematic` | Save it, after the user confirms it in a dialog (`showConfirm`), like `save_scene`. Declining is not an error. | `{ path? }` | `{ saved: true, path }` or `{ saved: false, message }` |
+| `create_cinematic_sequence` | Add an empty sequence. | `{ path?, name, index? }` | cinematic with its sequences |
+| `update_cinematic_sequence` | Rename and/or move a sequence. | `{ path?, sequence, name?, index? }` | cinematic with its sequences |
+| `delete_cinematic_sequence` | Remove a sequence and its tracks. | `{ path?, sequence }` | cinematic with its sequences |
+| `set_cinematic_property_track` | Animate a property (dotted path) of a node, a particle system, or a post-process of the active camera. | `{ path?, sequence, nodeId? \| nodeName? \| postProcess?: "default"\|"vls", property, keys?, merge?, removeFrames? }` | `{ path, sequence, track }` |
+| `set_cinematic_animation_group_track` | Play an animation group. Clips are limited to the frames of the group. | `{ path?, sequence, animationGroup, clips?: [{ frame, startFrame?, endFrame?, speed?, repeatCount? }], weightKeys?, merge?, removeFrames? }` | `{ path, sequence, track }` |
+| `set_cinematic_sound_track` | Play a `SoundNode`. | `{ path?, sequence, nodeId?, nodeName?, clips?: [{ frame, startFrame?, endFrame? }], volumeKeys?, merge?, removeFrames? }` | `{ path, sequence, track }` |
+| `set_cinematic_event_track` | Raise events: `event` (for `Cinematic.onEvent`), `set-enabled`, `apply-impulse`. | `{ path?, sequence, events?: [{ frame, type, eventName?, nodeId?, nodeName?, enabled?, force?, contactPoint?, radius? }], merge?, removeFrames? }` | `{ path, sequence, track }` |
+| `delete_cinematic_track` | Remove a track, by index. | `{ path?, sequence, track: number }` | `{ deleted: true, path, sequence, tracks }` |
+| `set_cinematic_time` | Show the scene at a frame of a sequence, or of the whole cinematic. | `{ path?, sequence?, frame }` | `{ path, view, seconds, activeCamera }` |
+| `play_cinematic` | Play the cinematic, or a sequence, from its start in the preview. | `{ path?, sequence? }` | `{ playing: true, path, sequence, durationSeconds, activeCamera }` |
+| `stop_cinematic` | Stop it: the scene goes back to how it was. | `{}` | `{ playing: false }` |
 
 ### Marketplace (must be visible in editor — spec §marketplace, §important notes)
 
@@ -253,7 +285,7 @@ The MCP server exposes `execute_batch` as a single tool taking an array of `{ to
 ```
 
 ## Implementation notes for the editor side
-- Add handler modules under `editor/src/mcp/` grouped by domain: `scene/`, `nodes/`, `meshes/`, `lights/`, `cameras/`, `materials/`, `assets/`, `particles/`, `marketplace/`, `scripts/`, plus `screenshot.ts` and `batch.ts`. Register every endpoint in the `MCPEndpoints` map in `editor/src/mcp/mcp.ts`.
+- Add handler modules under `editor/src/mcp/` grouped by domain: `scene/`, `nodes/`, `meshes/`, `lights/`, `cameras/`, `materials/`, `assets/`, `particles/`, `cinematics/`, `marketplace/`, `scripts/`, plus `screenshot.ts` and `batch.ts`. Register every endpoint in the `MCPEndpoints` map in `editor/src/mcp/mcp.ts`.
 - Wire `initializeMcpServer(editor)` into editor startup — it is currently defined but never called. Call it once the layout/preview scene is ready (e.g. end of `Editor.componentDidMount` in `editor/src/editor/main.tsx`, guarded so it only starts once and ideally only when MCP/experimental features are enabled).
 - A shared `editor/src/mcp/tools/resolve.ts` for `resolveNode({scene,nodeId,nodeName})`, `resolveMaterial(...)`, `toNodeSummary(node)`, and Color3/Vector3 coercion keeps handlers small.
 - Respect editor units (cm) and glTF auto-scale (×100) already handled by the import path — do not re-apply scaling.
