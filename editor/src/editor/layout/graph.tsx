@@ -938,6 +938,8 @@ export class EditorGraph extends Component<IEditorGraphProps, IEditorGraphState>
 			this.props.editor.layout.preview.setCameraPreviewActive(node.nodeData);
 		}
 
+		this.props.editor.layout.preview.selectionOutlineLayer.clearSelection();
+
 		if (ev.ctrlKey || ev.metaKey) {
 			this._forEachNode(this.state.nodes, (n) => n.id === node.id && (n.isSelected = !n.isSelected));
 		} else if (ev.shiftKey) {
@@ -946,7 +948,15 @@ export class EditorGraph extends Component<IEditorGraphProps, IEditorGraphState>
 			this._forEachNode(this.state.nodes, (n) => (n.isSelected = n.id === node.id));
 		}
 
-		this.setState({ nodes: this.state.nodes });
+		this._forEachNode(this.state.nodes, (n) => {
+			if (n.isSelected && n.nodeData && isAbstractMesh(n.nodeData)) {
+				this.props.editor.layout.preview.selectionOutlineLayer.addSelection(n.nodeData);
+			}
+		});
+
+		this.setState({
+			nodes: this.state.nodes,
+		});
 	}
 
 	private _handleShiftSelect(node: TreeNodeInfo): void {
