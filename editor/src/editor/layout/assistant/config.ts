@@ -83,6 +83,21 @@ export const assistantAllowedEditorTools = [
 	"play_animation_group",
 	"stop_animation_group",
 	"create_animation",
+	// Cinematics
+	"create_cinematic",
+	"open_cinematic",
+	"get_cinematic",
+	// The editor asks the user to confirm it itself.
+	"save_cinematic",
+	"create_cinematic_sequence",
+	"update_cinematic_sequence",
+	"set_cinematic_property_track",
+	"set_cinematic_animation_group_track",
+	"set_cinematic_sound_track",
+	"set_cinematic_event_track",
+	"set_cinematic_time",
+	"play_cinematic",
+	"stop_cinematic",
 	// Marketplace, scripts & verification (read only)
 	"get_instructions",
 	"open_marketplace",

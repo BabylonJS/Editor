@@ -22,6 +22,10 @@
 			"import": "./build/src/*.js"
 		}
 	},
+	"sideEffects": [
+		"./build/src/loading/gaussian-splatting.js",
+		"./build/src/loading/script/preload/plugins/*.js"
+	],
 	"typings": "declaration/src/index.d.ts",
 	"license": "(Apache-2.0)",
 	"devDependencies": {

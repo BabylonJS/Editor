@@ -68,7 +68,9 @@ import { getCameraFocusPositionFor } from "../../tools/camera/focus";
 import { ITweenConfiguration, Tween } from "../../tools/animation/tween";
 import { createSceneLink, getRootSceneLink } from "../../tools/scene/scene-link";
 import { UniqueNumber, waitNextAnimationFrame, waitUntil } from "../../tools/tools";
+import { enableOcclusionCulling } from "../../tools/scene/optimizations/occlusion/culling";
 import { isSprite, isSpriteManagerNode, isSpriteMapNode } from "../../tools/guards/sprites";
+import { enableCascadedShadowsCulling } from "../../tools/scene/optimizations/cascaded-shadows";
 import { checkProjectCachedCompressedTextures, initializeKtx2Decoder } from "../../tools/assets/ktx";
 import { defaultGizmoSnapPreferences, IGizmoSnapPreferences, roundGizmoSnapSteps } from "../../tools/scene/gizmo";
 import { isAbstractMesh, isAnyTransformNode, isCamera, isCollisionInstancedMesh, isCollisionMesh, isLight, isNode } from "../../tools/guards/nodes";
@@ -568,12 +570,15 @@ export class EditorPreview extends Component<IEditorPreviewProps, IEditorPreview
 		// as when they are all created at once. @see _switchToCameraById
 		keepRenderingPipelinesOrdered(this.scene as any);
 
+		enableCascadedShadowsCulling(this.scene);
+		enableOcclusionCulling(this.scene);
+
 		this.camera = new EditorCamera("camera", Vector3.Zero(), this.scene);
 		this.camera.attachControl(true);
 
 		_GetAudioEngine(null).listener.attach(this.camera);
 
-		this.gizmo = new EditorPreviewGizmo(this.scene);
+		this.gizmo = new EditorPreviewGizmo(this.props.editor);
 		this.gizmo.setSnapPreferences(this.state.gizmoSnap);
 
 		this.selectionOutlineLayer = new SelectionOutlineLayer("selectionOutline", this.scene);
