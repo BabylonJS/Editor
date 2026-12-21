@@ -122,6 +122,7 @@ export async function createBabylonScene(options: ICreateBabylonSceneOptions) {
 					mesh: data,
 					lodMeshes: [],
 					effectiveMaterials: [],
+					effectiveMultiMaterials: [],
 				};
 			}
 
@@ -171,21 +172,21 @@ export async function createBabylonScene(options: ICreateBabylonSceneOptions) {
 				mesh.basePoseMatrix = data.basePoseMatrix;
 			}
 
-			let effectiveMaterials: any[] = [];
+			const effectiveMaterials: any[] = [];
 
 			data.materials?.forEach((material) => {
-				const existingMaterial = materials.find((m) => m.id === material.id) ?? effectiveMaterials.find((m) => m.id === material.id);
-				if (!existingMaterial) {
+				if (!effectiveMaterials.some((m) => m.id === material.id)) {
 					effectiveMaterials.push(material);
 				}
 			});
 
+			const effectiveMultiMaterials: any[] = [];
+
 			data.multiMaterials?.forEach((multiMaterial) => {
 				delete multiMaterial.materialsUniqueIds;
 
-				const existingMultiMaterial = multiMaterials.find((mm) => mm.id === multiMaterial.id);
-				if (!existingMultiMaterial) {
-					multiMaterials.push(multiMaterial);
+				if (!effectiveMultiMaterials.some((mm) => mm.id === multiMaterial.id)) {
+					effectiveMultiMaterials.push(multiMaterial);
 				}
 			});
 
@@ -243,6 +244,7 @@ export async function createBabylonScene(options: ICreateBabylonSceneOptions) {
 				return {
 					lodMeshes,
 					effectiveMaterials,
+					effectiveMultiMaterials,
 				};
 			}
 
@@ -250,9 +252,13 @@ export async function createBabylonScene(options: ICreateBabylonSceneOptions) {
 				mesh,
 				lodMeshes,
 				effectiveMaterials,
+				effectiveMultiMaterials,
 			};
 		})
 	);
+
+	const seenMaterialIds = new Set<string>();
+	const seenMultiMaterialIds = new Set<string>();
 
 	meshesResult.forEach((result) => {
 		if (result?.mesh) {
@@ -263,9 +269,23 @@ export async function createBabylonScene(options: ICreateBabylonSceneOptions) {
 			meshes.push(lodMesh);
 		});
 
-		if (result?.effectiveMaterials.length) {
-			materials.push(...result.effectiveMaterials);
-		}
+		result?.effectiveMaterials.forEach((material) => {
+			if (!material.id || !seenMaterialIds.has(material.id)) {
+				if (material.id) {
+					seenMaterialIds.add(material.id);
+				}
+				materials.push(material);
+			}
+		});
+
+		result?.effectiveMultiMaterials.forEach((multiMaterial) => {
+			if (!multiMaterial.id || !seenMultiMaterialIds.has(multiMaterial.id)) {
+				if (multiMaterial.id) {
+					seenMultiMaterialIds.add(multiMaterial.id);
+				}
+				multiMaterials.push(multiMaterial);
+			}
+		});
 	});
 
 	// Morph targets

@@ -169,15 +169,26 @@ export async function loadMeshes(editor: Editor, meshesFiles: string[], scene: S
 
 									configureSimultaneousLightsForMaterial(subMaterial);
 
-									const existingMaterial = scene.materials.find((material) => {
-										return material !== m.material && material.uniqueId === m.material!.uniqueId;
+									const existingMaterial = scene.materials.find((existing) => {
+										return existing !== subMaterial && existing.uniqueId === subMaterial.uniqueId;
 									});
 
 									if (existingMaterial) {
-										subMaterial.dispose(false, true);
+										subMaterial.dispose(false, false);
 										(m.material as MultiMaterial).subMaterials[index] = existingMaterial;
+									} else if (isNodeMaterial(subMaterial)) {
+										normalizeNodeMaterialUniqueIds(subMaterial, material);
 									}
 								});
+
+								const existingMultiMaterial = scene.multiMaterials.find((existing) => {
+									return existing !== m.material && existing.uniqueId === m.material!.uniqueId;
+								});
+
+								if (existingMultiMaterial) {
+									m.material.dispose(false, false, false);
+									m.material = existingMultiMaterial;
+								}
 							} else {
 								configureSimultaneousLightsForMaterial(m.material);
 
