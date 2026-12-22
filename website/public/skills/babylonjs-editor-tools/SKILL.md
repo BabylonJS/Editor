@@ -45,10 +45,11 @@ import { loadScene, nodeFromScene, visibleAsNumber, onPointerEvent } from "babyl
 ## When the editor's MCP tools are available
 
 In the editor's AI assistant (or any agent connected to the `babylonjs-editor` MCP server), **author the
-scene with the MCP tools** — meshes, materials, instances, lights, cameras, particles, physics, decals — so the
-user can edit the result by hand. Scripts written with this package are for runtime **behavior** only (input,
-game rules, AI, reacting to events, spawning copies of authored assets). Write them under `src/`, attach them
-with the MCP script tools, and set their `@visibleAs*` values from the editor rather than hard-coding them.
+scene with the MCP tools** — meshes, materials, instances, lights, cameras, particles, physics, decals,
+cinematics — so the user can edit the result by hand. Scripts written with this package are for runtime
+**behavior** only (input, game rules, AI, reacting to events, spawning copies of authored assets). Write them
+under `src/`, attach them with the MCP script tools, and set their `@visibleAs*` values from the editor rather
+than hard-coding them.
 
 ## Quick reference
 

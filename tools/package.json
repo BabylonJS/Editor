@@ -1,6 +1,6 @@
 {
 	"name": "babylonjs-editor-tools",
-	"version": "5.5.4-alpha.4",
+	"version": "5.5.4-alpha.5",
 	"description": "Babylon.js Editor Tools is a set of tools to help you create, edit and manage your Babylon.js scenes made using the Babylon.js Editor",
 	"productName": "Babylon.js Editor Tools",
 	"scripts": {
@@ -22,6 +22,10 @@
 			"import": "./build/src/*.js"
 		}
 	},
+	"sideEffects": [
+		"./build/src/loading/gaussian-splatting.js",
+		"./build/src/loading/script/preload/plugins/*.js"
+	],
 	"typings": "declaration/src/index.d.ts",
 	"license": "(Apache-2.0)",
 	"devDependencies": {

@@ -1,30 +1,16 @@
-import {
-	GizmoCoordinatesMode,
-	Node,
-	Observable,
-	PositionGizmo,
-	Quaternion,
-	RotationGizmo,
-	ScaleGizmo,
-	Scene,
-	Tools,
-	UtilityLayerRenderer,
-	Vector3,
-	CameraGizmo,
-	AbstractMesh,
-	TransformNode,
-	Sprite,
-} from "babylonjs";
+import { GizmoCoordinatesMode, Node, Observable, PositionGizmo, RotationGizmo, ScaleGizmo, Tools, UtilityLayerRenderer, CameraGizmo, TransformNode, Sprite } from "babylonjs";
+
+import { Editor } from "../../../main";
 
 import { isSprite } from "../../../../tools/guards/sprites";
 import { registerUndoRedo } from "../../../../tools/undoredo";
 import { isNodeLocked } from "../../../../tools/node/metadata";
-import { isQuaternion, isVector3 } from "../../../../tools/guards/math";
 import { updateIblShadowsRenderPipeline } from "../../../../tools/light/ibl";
 import { isAbstractMesh, isCamera, isLight, isNode } from "../../../../tools/guards/nodes";
 import { defaultGizmoSnapPreferences, IGizmoSnapPreferences } from "../../../../tools/scene/gizmo";
 import { updateLightShadowMapRefreshRate, updatePointLightShadowMapRenderListPredicate } from "../../../../tools/light/shadows";
 
+import { GizmoSelection, GizmoType } from "./selection";
 import { checkMagnetism, resetMagnetism } from "./magnetism";
 
 export const onGizmoNodeChangedObservable = new Observable<Node | Sprite>();
@@ -55,8 +41,12 @@ export class EditorPreviewGizmo {
 
 	public _shiftDown: boolean = false;
 
-	public constructor(scene: Scene) {
-		this._gizmosLayer = new UtilityLayerRenderer(scene);
+	private _editor: Editor;
+
+	public constructor(editor: Editor) {
+		this._editor = editor;
+
+		this._gizmosLayer = new UtilityLayerRenderer(editor.layout.preview.scene);
 		this._gizmosLayer.utilityLayerScene.postProcessesEnabled = false;
 
 		this._spriteTransformNode = new TransformNode("spriteGizmoTransformNode", this._gizmosLayer.utilityLayerScene);
@@ -74,7 +64,7 @@ export class EditorPreviewGizmo {
 			})
 		);
 
-		scene.onDisposeObservable.addOnce(() => {
+		editor.layout.preview.scene.onDisposeObservable.addOnce(() => {
 			window.removeEventListener("keyup", this._keyUpListener);
 			window.removeEventListener("keydown", this._keyDownListener);
 		});
@@ -102,15 +92,15 @@ export class EditorPreviewGizmo {
 			case "position":
 				this._positionGizmo = new PositionGizmo(this._gizmosLayer);
 				this._positionGizmo.planarGizmoEnabled = true;
-				this._attachVector3UndoRedoEvents(this._positionGizmo, "position");
+				this._attachDragEvents(this._positionGizmo, "position");
 				break;
 			case "rotation":
 				this._rotationGizmo = new RotationGizmo(this._gizmosLayer);
-				this._attachRotationUndoRedoEvents(this._rotationGizmo);
+				this._attachDragEvents(this._rotationGizmo, "rotation");
 				break;
 			case "scaling":
 				this._scalingGizmo = new ScaleGizmo(this._gizmosLayer);
-				this._attachVector3UndoRedoEvents(this._scalingGizmo, "scaling");
+				this._attachDragEvents(this._scalingGizmo, "scaling");
 				break;
 		}
 
@@ -254,223 +244,132 @@ export class EditorPreviewGizmo {
 		}
 	}
 
-	private _updateShadowMapsForMesh(mesh: AbstractMesh): void {
-		const scene = this._gizmosLayer.originalScene;
-		const lights = scene.lights.filter((light) => light.getShadowGenerator()?.getShadowMap()?.renderList?.includes(mesh));
+	/**
+	 * Returns the objects selected in the graph to transform along with the object attached to the gizmo. They are transformed
+	 * only when the attached object is part of the selection: the gizmo can be attached to an object that isn't selected.
+	 */
+	private _getSelectedObjects(): (Node | Sprite)[] {
+		const attachedObject = this._attachedSprite ?? this._attachedNode;
+		const selectedObjects = this._editor.layout.graph.getSelectedNodes().map((treeNode) => treeNode.nodeData);
 
-		lights.forEach((light) => {
-			updateLightShadowMapRefreshRate(light);
-			updatePointLightShadowMapRenderListPredicate(light);
+		if (!attachedObject || !selectedObjects.includes(attachedObject)) {
+			return [];
+		}
+
+		return selectedObjects.filter((object): object is Node | Sprite => {
+			return !!object && object !== attachedObject && ((isNode(object) && !isNodeLocked(object)) || isSprite(object));
 		});
 	}
 
-	private _attachVector3UndoRedoEvents(gizmo: PositionGizmo | ScaleGizmo | RotationGizmo, property: "position" | "scaling"): void {
-		let temporaryNode: Node | null = null;
-		let temporarySprite: Sprite | null = null;
+	private _updateShadowMaps(nodes: Node[]): void {
+		const meshes = new Set<Node>();
 
-		let temporaryOldValue: Vector3 | null = null;
+		nodes.forEach((node) => {
+			if (isLight(node)) {
+				updateLightShadowMapRefreshRate(node);
+				updatePointLightShadowMapRenderListPredicate(node);
+			} else if (isAbstractMesh(node)) {
+				meshes.add(node);
+			}
+		});
+
+		if (!meshes.size) {
+			return;
+		}
+
+		this._gizmosLayer.originalScene.lights.forEach((light) => {
+			const renderList = light.getShadowGenerator()?.getShadowMap()?.renderList;
+
+			if (renderList?.some((mesh) => meshes.has(mesh))) {
+				updateLightShadowMapRefreshRate(light);
+				updatePointLightShadowMapRenderListPredicate(light);
+			}
+		});
+	}
+
+	private _attachDragEvents(gizmo: PositionGizmo | RotationGizmo | ScaleGizmo, type: GizmoType): void {
+		let selection: GizmoSelection | null = null;
 
 		gizmo.onDragStartObservable.add(() => {
 			resetMagnetism();
 
-			if (!this._attachedNode) {
-				return;
-			}
-
-			temporaryNode = this._attachedNode;
-			temporarySprite = this._attachedSprite;
-
-			const value = this._attachedNode[property];
-			temporaryOldValue = isVector3(value) ? value.clone() : value;
+			selection = this._attachedNode ? new GizmoSelection(this._attachedNode, this._attachedSprite, this._getSelectedObjects()) : null;
 		});
 
 		gizmo.onDragObservable.add(() => {
-			if (isLight(temporaryNode)) {
-				updateLightShadowMapRefreshRate(temporaryNode);
-				updatePointLightShadowMapRenderListPredicate(temporaryNode);
-			} else if (isAbstractMesh(temporaryNode)) {
-				checkMagnetism(this, temporaryNode);
-				this._updateShadowMapsForMesh(temporaryNode);
-			} else if (temporarySprite) {
-				if (property === "scaling") {
-					temporarySprite.width = this._spriteTransformNode.scaling.x;
-					temporarySprite.height = this._spriteTransformNode.scaling.y;
-				} else {
-					temporarySprite.position.copyFrom(this._spriteTransformNode.position);
+			if (!selection) {
+				return;
+			}
+
+			if (type === "position") {
+				checkMagnetism(this, selection);
+			}
+
+			const sprite = selection.sprite;
+			if (sprite) {
+				switch (type) {
+					case "position":
+						sprite.position.copyFrom(this._spriteTransformNode.position);
+						break;
+					case "rotation":
+						sprite.angle = this._spriteTransformNode.rotation.z;
+						break;
+					case "scaling":
+						sprite.width = this._spriteTransformNode.scaling.x;
+						sprite.height = this._spriteTransformNode.scaling.y;
+						break;
 				}
 			}
+
+			selection.update(type);
+
+			this._updateShadowMaps(selection.nodes);
 		});
 
 		gizmo.onDragEndObservable.add(() => {
 			resetMagnetism();
 
-			if (!temporaryNode) {
+			if (!selection) {
 				return;
 			}
 
-			const node = temporaryNode;
-			const sprite = temporarySprite;
+			const draggedSelection = selection;
+			const oldTransforms = draggedSelection.startTransforms;
+			const newTransforms = draggedSelection.getTransforms();
 
-			const oldValue = temporaryOldValue?.clone();
-			const newValueRef = temporaryNode[property];
-			const newValue = isVector3(newValueRef) ? newValueRef.clone() : null;
+			const nodes = draggedSelection.objects.filter((object) => !isSprite(object)) as Node[];
+
+			const applyTransforms = (transforms: typeof oldTransforms) => {
+				draggedSelection.setTransforms(transforms);
+
+				nodes.forEach((node) => {
+					if (isLight(node)) {
+						updateLightShadowMapRefreshRate(node);
+						updatePointLightShadowMapRenderListPredicate(node);
+					}
+				});
+
+				if (nodes.length) {
+					updateIblShadowsRenderPipeline(this._gizmosLayer.originalScene);
+				}
+
+				this.setAttachedObject(draggedSelection.sprite ?? draggedSelection.node);
+			};
 
 			registerUndoRedo({
-				undo: () => {
-					const valueRef = sprite?.[property] ?? node[property];
-
-					if (sprite) {
-						if (property === "position") {
-							sprite.position = oldValue?.clone() ?? sprite.position;
-						} else {
-							sprite.width = oldValue?.x ?? sprite.width;
-							sprite.height = oldValue?.y ?? sprite.height;
-						}
-					} else if (isVector3(valueRef) && oldValue) {
-						valueRef.copyFrom(oldValue);
-					} else {
-						node[property] = oldValue?.clone() ?? null;
-					}
-
-					if (isLight(node)) {
-						updateLightShadowMapRefreshRate(node);
-						updatePointLightShadowMapRenderListPredicate(node);
-					}
-
-					if (!sprite) {
-						updateIblShadowsRenderPipeline(node.getScene());
-					}
-
-					this.setAttachedObject(sprite ?? node);
-				},
-				redo: () => {
-					const valueRef = sprite?.[property] ?? node[property];
-
-					if (sprite) {
-						if (property === "position") {
-							sprite.position = newValue?.clone() ?? sprite.position;
-						} else {
-							sprite.width = newValue?.x ?? sprite.width;
-							sprite.height = newValue?.y ?? sprite.height;
-						}
-					} else if (isVector3(valueRef) && newValue) {
-						valueRef.copyFrom(newValue);
-					} else {
-						node[property] = newValue?.clone() ?? null;
-					}
-
-					if (isLight(node)) {
-						updateLightShadowMapRefreshRate(node);
-						updatePointLightShadowMapRenderListPredicate(node);
-					}
-
-					if (!sprite) {
-						updateIblShadowsRenderPipeline(node.getScene());
-					}
-
-					this.setAttachedObject(sprite ?? node);
-				},
+				undo: () => applyTransforms(oldTransforms),
+				redo: () => applyTransforms(newTransforms),
 			});
 
-			if (!sprite) {
-				updateIblShadowsRenderPipeline(node.getScene());
+			if (nodes.length) {
+				updateIblShadowsRenderPipeline(this._gizmosLayer.originalScene);
 			}
 
-			onGizmoNodeChangedObservable.notifyObservers(sprite ?? node);
-		});
-	}
-
-	private _attachRotationUndoRedoEvents(gizmo: RotationGizmo): void {
-		let temporaryNode: Node | null = null;
-		let temporarySprite: Sprite | null = null;
-
-		let temporaryOldValue: Vector3 | Quaternion | null = null;
-
-		gizmo.onDragStartObservable.add(() => {
-			if (!this._attachedNode) {
-				return;
-			}
-
-			temporaryNode = this._attachedNode;
-			temporarySprite = this._attachedSprite;
-
-			const value = this._attachedNode["rotationQuaternion"] ?? this._attachedNode["rotation"];
-			temporaryOldValue = isVector3(value) || isQuaternion(value) ? value.clone() : null;
-		});
-
-		gizmo.onDragObservable.add(() => {
-			if (isLight(temporaryNode)) {
-				updateLightShadowMapRefreshRate(temporaryNode);
-				updatePointLightShadowMapRenderListPredicate(temporaryNode);
-			} else if (isAbstractMesh(temporaryNode)) {
-				this._updateShadowMapsForMesh(temporaryNode);
-			} else if (temporarySprite) {
-				temporarySprite.angle = this._spriteTransformNode.rotation.z;
-			}
-		});
-
-		gizmo.onDragEndObservable.add(() => {
-			if (!temporaryNode) {
-				return;
-			}
-
-			const node = temporaryNode;
-			const sprite = temporarySprite;
-
-			const oldValue = temporaryOldValue?.clone();
-			const newValueRef = temporaryNode["rotationQuaternion"] ?? temporaryNode["rotation"];
-			const newValue = isVector3(newValueRef) || isQuaternion(newValueRef) ? newValueRef.clone() : null;
-
-			registerUndoRedo({
-				undo: () => {
-					const valueRef = node["rotationQuaternion"] ?? node["rotation"];
-
-					if (sprite) {
-						sprite.angle = oldValue?.z ?? sprite.angle;
-					} else if (isVector3(valueRef) && isVector3(oldValue)) {
-						valueRef.copyFrom(oldValue);
-					} else if (isQuaternion(valueRef) && isQuaternion(oldValue)) {
-						valueRef.copyFrom(oldValue);
-					}
-
-					if (isLight(node)) {
-						updateLightShadowMapRefreshRate(node);
-						updatePointLightShadowMapRenderListPredicate(node);
-					}
-
-					if (!sprite) {
-						updateIblShadowsRenderPipeline(node.getScene());
-					}
-
-					this.setAttachedObject(sprite ?? node);
-				},
-				redo: () => {
-					const valueRef = node["rotationQuaternion"] ?? node["rotation"];
-
-					if (sprite) {
-						sprite.angle = newValue?.z ?? sprite.angle;
-					} else if (isVector3(valueRef) && isVector3(newValue)) {
-						valueRef.copyFrom(newValue);
-					} else if (isQuaternion(valueRef) && isQuaternion(newValue)) {
-						valueRef.copyFrom(newValue);
-					}
-
-					if (isLight(node)) {
-						updateLightShadowMapRefreshRate(node);
-						updatePointLightShadowMapRenderListPredicate(node);
-					}
-
-					if (!sprite) {
-						updateIblShadowsRenderPipeline(node.getScene());
-					}
-
-					this.setAttachedObject(sprite ?? node);
-				},
+			draggedSelection.objects.forEach((object) => {
+				onGizmoNodeChangedObservable.notifyObservers(object);
 			});
 
-			updateIblShadowsRenderPipeline(node.getScene());
-
-			onGizmoNodeChangedObservable.notifyObservers(sprite ?? node);
+			selection = null;
 		});
 	}
 }

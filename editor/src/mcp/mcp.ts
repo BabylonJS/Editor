@@ -21,6 +21,9 @@ import { importAsset, reloadAssetEndpoint } from "./assets/import";
 import { listParticleAssets, instantiateParticleSystem } from "./particles/particles";
 import { listSoundAssets, createSound, setSoundProperties } from "./sounds/sounds";
 import { listAnimationGroups, playAnimationGroup, stopAnimationGroup, createAnimation, deleteAnimationGroup } from "./animations/animations";
+import { createCinematic, openCinematic, getCinematic, saveCinematic, setCinematicTime, playCinematic, stopCinematic } from "./cinematics/cinematics";
+import { createCinematicSequence, updateCinematicSequence, deleteCinematicSequence } from "./cinematics/sequences";
+import { setCinematicPropertyTrack, setCinematicAnimationGroupTrack, setCinematicSoundTrack, setCinematicEventTrack, deleteCinematicTrack } from "./cinematics/tracks";
 import { openMarketplaceAndSelectAsset, openMarketplaceAndSearch, downloadMarketplaceAsset } from "./marketplace/marketplace";
 import { listScripts, createScript, readScript, writeScript, attachScript, listAttachedScripts, setScriptExportedValue, detachScript } from "./scripts/scripts";
 import { writeAgentScript, runAgentScript, listAgentScripts, getEditorApi } from "./scripts/editor-scripts";
@@ -122,6 +125,23 @@ export const MCPEndpoints: Record<string, (scene: Scene, data: any, options: IMC
 	stop_animation_group: stopAnimationGroup,
 	create_animation: createAnimation,
 	delete_animation_group: deleteAnimationGroup,
+
+	// Cinematics
+	create_cinematic: createCinematic,
+	open_cinematic: openCinematic,
+	get_cinematic: getCinematic,
+	save_cinematic: saveCinematic,
+	create_cinematic_sequence: createCinematicSequence,
+	update_cinematic_sequence: updateCinematicSequence,
+	delete_cinematic_sequence: deleteCinematicSequence,
+	set_cinematic_property_track: setCinematicPropertyTrack,
+	set_cinematic_animation_group_track: setCinematicAnimationGroupTrack,
+	set_cinematic_sound_track: setCinematicSoundTrack,
+	set_cinematic_event_track: setCinematicEventTrack,
+	delete_cinematic_track: deleteCinematicTrack,
+	set_cinematic_time: setCinematicTime,
+	play_cinematic: playCinematic,
+	stop_cinematic: stopCinematic,
 
 	// Marketplace
 	open_marketplace: openMarketplaceAndSelectAsset,
