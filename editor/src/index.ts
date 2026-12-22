@@ -23,6 +23,7 @@ import "./electron/events/window";
 import "./electron/events/hook";
 import "./electron/assimp/assimpjs";
 import "./electron/events/export";
+import "./electron/events/play";
 import "./electron/protocol";
 import "./electron/oauth";
 

@@ -33,6 +33,7 @@ export function CinematicEditorTrackAdd(props: ICinematicEditorTrackAddProps) {
 				<DropdownMenuItem onClick={() => props.cinematicEditor.tracks.addAnimationGroupTrack()}>Animation Group Track</DropdownMenuItem>
 				<DropdownMenuItem onClick={() => props.cinematicEditor.tracks.addSoundTrack()}>Sound Track</DropdownMenuItem>
 				<DropdownMenuItem onClick={() => props.cinematicEditor.tracks.addEventTrack()}>Event Track</DropdownMenuItem>
+				<DropdownMenuItem onClick={() => props.cinematicEditor.tracks.addScriptTrack()}>Script Track</DropdownMenuItem>
 
 				<DropdownMenuSeparator />
 

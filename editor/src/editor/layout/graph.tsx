@@ -365,8 +365,12 @@ export class EditorGraph extends Component<IEditorGraphProps, IEditorGraphState>
 	private _lastGizmoNode: any = null;
 	private _lastInspectorNode: any = null;
 	private _lastAnimationsNode: any = null;
+	// Wether the objects above were saved when the play scene was set (it may be unset without having been set: stopped while loading).
+	private _lastNodesSaved: boolean = false;
 
 	private _lastSelectedNodes: TreeNodeInfo<unknown>[] = [];
+
+	private _treeNodeIds: Set<string> = new Set<string>();
 
 	public async setPlayScene(playScene: Scene | null): Promise<void> {
 		if (!playScene && this._playRefreshIntervalId !== null) {
@@ -392,6 +396,7 @@ export class EditorGraph extends Component<IEditorGraphProps, IEditorGraphState>
 			this._lastInspectorNode = this.props.editor.layout.inspector.state.editedObject;
 			this._lastAnimationsNode = this.props.editor.layout.animations.state.animatable;
 			this._lastGizmoNode = this.props.editor.layout.preview.gizmo.attachedNode ?? this.props.editor.layout.preview.gizmo.attachedSprite;
+			this._lastNodesSaved = true;
 		}
 
 		await this.refresh();
@@ -417,18 +422,17 @@ export class EditorGraph extends Component<IEditorGraphProps, IEditorGraphState>
 				}
 			});
 
-			if (this._lastInspectorNode) {
+			// Restored even when there was nothing: the panels show the play scene (see play.tsx), which is disposed and would stay in memory.
+			if (this._lastNodesSaved) {
 				this.props.editor.layout.inspector.setEditedObject(this._lastInspectorNode);
-			}
-
-			if (this._lastAnimationsNode) {
 				this.props.editor.layout.animations.setEditedObject(this._lastAnimationsNode);
-			}
-
-			if (this._lastGizmoNode) {
 				this.props.editor.layout.preview.gizmo.setAttachedObject(this._lastGizmoNode);
 			}
 
+			this._lastNodesSaved = false;
+			this._lastGizmoNode = null;
+			this._lastInspectorNode = null;
+			this._lastAnimationsNode = null;
 			this._lastSelectedNodes = [];
 		}
 
@@ -441,6 +445,8 @@ export class EditorGraph extends Component<IEditorGraphProps, IEditorGraphState>
 	 * Refreshes the graph.
 	 */
 	public refresh(): Promise<void> {
+		this._treeNodeIds.clear();
+
 		const scene = this.state.playScene ?? this.props.editor.layout.preview.scene;
 		const clusteredLightContainer = scene.lights.find((light) => isClusteredLightContainer(light)) ?? this.props.editor.layout.preview.clusteredLightContainer;
 
@@ -1068,10 +1074,27 @@ export class EditorGraph extends Component<IEditorGraphProps, IEditorGraphState>
 		return rootSkeletonNode;
 	}
 
+	/**
+	 * Returns the id of the tree node of the object of the given ids. Tree nodes are React elements keyed by their ids, which must be unique,
+	 * but the objects of the played scene may share an id, like the instances of an asset the game makes: with a key twice, the tree would
+	 * keep the rows of the objects removed since, and these objects in memory. The first object keeps its id, the others get one of their
+	 * unique id (only when playing: the ids of the edited scene are unique, and what is dropped from the graph is found by them).
+	 */
+	private _getTreeNodeId(id: string, uniqueId: number): string {
+		if (!this.state.playScene) {
+			return id;
+		}
+
+		const treeNodeId = this._treeNodeIds.has(id) ? `${id}#${uniqueId}` : id;
+		this._treeNodeIds.add(treeNodeId);
+
+		return treeNodeId;
+	}
+
 	private _getSkeletonNode(skeleton: Skeleton): TreeNodeInfo {
 		const info = {
 			nodeData: skeleton,
-			id: skeleton.id,
+			id: this._getTreeNodeId(skeleton.id, skeleton.uniqueId),
 			icon: <FaBone className="w-4 h-4" />,
 			label: this._getNodeLabelComponent(skeleton, skeleton.name, false),
 		} as TreeNodeInfo;
@@ -1088,7 +1111,7 @@ export class EditorGraph extends Component<IEditorGraphProps, IEditorGraphState>
 	private _getParticleSystemNode(particleSystem: IParticleSystem): TreeNodeInfo {
 		const info = {
 			nodeData: particleSystem,
-			id: particleSystem.id,
+			id: this._getTreeNodeId(particleSystem.id, particleSystem.uniqueId),
 			icon: this._getIcon(particleSystem),
 			label: this._getNodeLabelComponent(particleSystem, particleSystem.name, false),
 		} as TreeNodeInfo;
@@ -1210,7 +1233,7 @@ export class EditorGraph extends Component<IEditorGraphProps, IEditorGraphState>
 		node.id ??= Tools.RandomId();
 
 		const info = {
-			id: node.id,
+			id: this._getTreeNodeId(node.id, node.uniqueId),
 			nodeData: node,
 			isSelected: false,
 			childNodes: [],

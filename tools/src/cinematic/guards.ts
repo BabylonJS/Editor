@@ -1,4 +1,4 @@
-import { ICinematicAnimationGroup, ICinematicKey, ICinematicKeyCut, ICinematicKeyEvent, ICinematicSound } from "./typings";
+import { ICinematicAnimationGroup, ICinematicKey, ICinematicKeyCut, ICinematicKeyEvent, ICinematicScriptClip, ICinematicSound } from "./typings";
 
 export function isCinematicKey(key: any): key is ICinematicKey {
 	return key.type === "key";
@@ -18,4 +18,8 @@ export function isCinematicGroup(key: any): key is ICinematicAnimationGroup {
 
 export function isCinematicSound(key: any): key is ICinematicSound {
 	return key.type === "sound";
+}
+
+export function isCinematicScriptClip(key: any): key is ICinematicScriptClip {
+	return key.type === "script";
 }

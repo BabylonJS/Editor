@@ -22,6 +22,7 @@ import { CinematicEditorSoundTrack } from "./tracks/sound";
 import { CinematicEditorEventTrack } from "./tracks/event";
 import { CinematicEditorPropertyTrack } from "./tracks/property";
 import { CinematicEditorAnimationGroupTrack } from "./tracks/animation-group";
+import { CinematicEditorScriptTrack } from "./tracks/script";
 
 export interface ICinematicEditorTracksProps {
 	tracksFilter: string;
@@ -125,6 +126,8 @@ export class CinematicEditorTracks extends Component<ICinematicEditorTracksProps
 				{track.keyFrameEvents && this.props.cinematicEditor.state.editType === "keyframes" && (
 					<CinematicEditorEventTrack cinematicEditor={this.props.cinematicEditor} track={track} />
 				)}
+
+				{track.scriptClips && <CinematicEditorScriptTrack cinematicEditor={this.props.cinematicEditor} track={track} />}
 			</div>
 		);
 	}
@@ -183,6 +186,14 @@ export class CinematicEditorTracks extends Component<ICinematicEditorTracksProps
 	public addEventTrack(): void {
 		const track = {
 			keyFrameEvents: [],
+		} as ICinematicTrack;
+
+		this._handleAddTrackUndoRedo(track);
+	}
+
+	public addScriptTrack(): void {
+		const track = {
+			scriptClips: [],
 		} as ICinematicTrack;
 
 		this._handleAddTrackUndoRedo(track);

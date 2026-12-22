@@ -1,5 +1,6 @@
 import { IObstacle } from "@babylonjs/core/Navigation/INavigationEngine";
 
+import { CreateDefaultTileCacheMeshProcess } from "@babylonjs/addons/navigation/common/tile-cache";
 import { CreateNavigationPluginAsync } from "@babylonjs/addons/navigation/factory/factory.single-thread";
 
 import { getNodeById } from "../../../../tools/scene";
@@ -25,10 +26,19 @@ export async function preloadNavMeshScriptAsset(parameters: IScriptAssetParserPa
 		},
 	})) as RecastNavigationHelper;
 	recast.buildFromNavmeshData(new Uint8Array(navmeshData));
-	recast.buildFromTileCacheData(new Uint8Array(tilesData));
+
+	// Replaced by the ones of the tile cache: else they would stay in the memory of Recast.
+	recast.navMesh?.destroy();
+	recast.navMeshQuery?.destroy();
+
+	// Made here to be destroyed with the navmesh: "dispose" doesn't destroy the one the plugin would make, which the bindings of Recast keep,
+	// with its function and all it reaches, for as long as Recast is loaded (in the editor, the one of the editor, shared with the game played).
+	const tileCacheMeshProcess = CreateDefaultTileCacheMeshProcess([]);
+	recast.buildFromTileCacheData(new Uint8Array(tilesData), tileCacheMeshProcess);
 
 	parameters.scene.onDisposeObservable.addOnce(() => {
 		recast.dispose();
+		recastCore.Raw.destroy(tileCacheMeshProcess.raw);
 	});
 
 	const createdObstacles: IObstacle[] = [];

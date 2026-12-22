@@ -63,6 +63,15 @@ export function serializeCinematicTrack(track: ICinematicTrack): ICinematicTrack
 		}),
 
 		keyFrameAnimations: track.keyFrameAnimations ? serializeKeyFrameAnimations(track.keyFrameAnimations, animationType ?? Animation.ANIMATIONTYPE_FLOAT) : undefined,
+
+		script: track.script,
+		scriptClips: track.scriptClips?.map((clip) => ({
+			type: "script",
+			frame: clip.frame,
+			duration: clip.duration,
+			name: clip.name,
+			data: clip.data ? JSON.parse(JSON.stringify(clip.data)) : undefined,
+		})),
 	};
 }
 

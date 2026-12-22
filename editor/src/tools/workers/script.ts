@@ -106,6 +106,23 @@ function extract(outputAbsolutePath: string) {
 	postMessage(inspectorProperties);
 }
 
+/**
+ * Posts what the clips of the script tracks of the cinematics are for the compiled script: the static "cinematicClip" of
+ * its class (see ICinematicScriptClipDefinition in babylonjs-editor-tools).
+ */
+function extractCinematicClip(outputAbsolutePath: string) {
+	let definition: any = null;
+
+	try {
+		const output = require(outputAbsolutePath) as any;
+		definition = JSON.parse(JSON.stringify(output.default?.cinematicClip ?? null));
+	} catch (e) {
+		console.error(e);
+	}
+
+	postMessage(definition);
+}
+
 addEventListener("message", async (event) => {
 	switch (event.data.action) {
 		case "compile":
@@ -114,6 +131,10 @@ addEventListener("message", async (event) => {
 
 		case "extract":
 			extract(event.data.outputAbsolutePath);
+			break;
+
+		case "extract-cinematic-clip":
+			extractCinematicClip(event.data.outputAbsolutePath);
 			break;
 	}
 });

@@ -17,7 +17,8 @@ export function saveSceneState(scene: Scene) {
 			rotationQuaternion: isAbstractMesh(node) ? node.rotationQuaternion?.clone() : null,
 		});
 
-		if (isAbstractMesh(node) && node.physicsAggregate?.body) {
+		// (A played scene's scripts dispose bodies of their own: what they made, what they took away.)
+		if (isAbstractMesh(node) && node.physicsAggregate?.body && !node.physicsAggregate.body.isDisposed) {
 			node.physicsAggregate.body.disableSync = false;
 
 			const position = node.getAbsolutePosition();
@@ -54,7 +55,7 @@ export function restoreSceneState() {
 				node.scaling.copyFrom(config.scaling);
 			}
 
-			if (node.physicsAggregate?.body) {
+			if (node.physicsAggregate?.body && !node.physicsAggregate.body.isDisposed) {
 				node.physicsAggregate.body.disableSync = true;
 				node.physicsAggregate.body.setLinearVelocity(Vector3.Zero());
 				node.physicsAggregate.body.setAngularVelocity(Vector3.Zero());

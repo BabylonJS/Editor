@@ -17,7 +17,8 @@ import { handleApplyImpulseEvent } from "./events/apply-impulse";
 
 import { ICinematic } from "./typings";
 import { Cinematic } from "./cinematic";
-import { mergeCinematicSequences } from "./sequences";
+import { addCinematicScriptTrack, CinematicScriptInstanceGetter } from "./script";
+import { getCinematicFramesCount, mergeCinematicSequences } from "./sequences";
 import { isCinematicKey, isCinematicKeyCut } from "./guards";
 import { getPropertyValue, registerAfterAnimationCallback } from "./tools";
 
@@ -28,6 +29,11 @@ export type GenerateCinematicAnimationGroupOptions = {
 	 * @default false
 	 */
 	ignoreSounds?: boolean;
+	/**
+	 * Defines the function used to get the instance of the script played by a script track, attached to the node of the
+	 * track. Defaults to the instance created when the scene was loaded.
+	 */
+	getScriptInstance?: CinematicScriptInstanceGetter;
 };
 
 /**
@@ -38,6 +44,7 @@ export type GenerateCinematicAnimationGroupOptions = {
  */
 export function generateCinematicAnimationGroup(cinematic: ICinematic, scene: Scene, options?: GenerateCinematicAnimationGroupOptions) {
 	const result = new Cinematic(cinematic.name, scene);
+	const framesCount = getCinematicFramesCount(cinematic);
 
 	// Sequences are played one after the other: their tracks are merged into the tracks of a single timeline.
 	mergeCinematicSequences(cinematic).forEach((track) => {
@@ -245,6 +252,10 @@ export function generateCinematicAnimationGroup(cinematic: ICinematic, scene: Sc
 			]);
 
 			result.addTargetedAnimation(eventsAnimation, dummyObject);
+		}
+
+		if (track.script) {
+			addCinematicScriptTrack(result, track, scene, framesCount, options?.getScriptInstance);
 		}
 
 		const node = track.defaultRenderingPipeline ? getDefaultRenderingPipeline() : track.node;

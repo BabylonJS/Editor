@@ -4,7 +4,7 @@ import { Component, ReactNode } from "react";
 
 import { toast } from "sonner";
 
-import { Observer, AnimationGroup, Animation } from "babylonjs";
+import { Observer, AnimationGroup, Animation, Scene } from "babylonjs";
 import {
 	generateCinematicAnimationGroup,
 	getCinematicFramesCount,
@@ -37,6 +37,7 @@ import { getDefaultRenderingPipeline } from "../../rendering/default-pipeline";
 
 import { serializeCinematic } from "./serialization/serialize";
 
+import { CinematicEditorGamePreview } from "./tools/game";
 import { restoreSceneState, saveSceneState } from "./tools/state";
 import { syncAnimationGroupsToFrame, syncSoundsToFrame } from "./tools/sync";
 
@@ -82,6 +83,11 @@ export interface ICinematicEditorState {
 
 	playing: boolean;
 	renderType: RenderType;
+
+	/**
+	 * Defines wether or not the game is being played to preview the cinematic with its code (see `CinematicEditorGamePreview`).
+	 */
+	gamePreviewLoading: boolean;
 }
 
 export class CinematicEditor extends Component<ICinematicEditorProps, ICinematicEditorState> {
@@ -114,6 +120,10 @@ export class CinematicEditor extends Component<ICinematicEditorProps, ICinematic
 	 * Defines the reference to the cinematic object being edited.
 	 */
 	public readonly cinematic: ICinematic;
+	/**
+	 * Defines the reference to the preview of the cinematic with the code of the game, in the played scene.
+	 */
+	public readonly gamePreview: CinematicEditorGamePreview;
 
 	private _renderer!: CinematicEditorRenderer;
 	private _renderDialog!: CinematicEditorRenderDialog;
@@ -136,6 +146,7 @@ export class CinematicEditor extends Component<ICinematicEditorProps, ICinematic
 
 		this.editor = props.editor;
 		this.cinematic = props.cinematic;
+		this.gamePreview = new CinematicEditorGamePreview(props.editor);
 
 		this.state = {
 			timelinesScale: 1,
@@ -152,6 +163,8 @@ export class CinematicEditor extends Component<ICinematicEditorProps, ICinematic
 
 			playing: false,
 			renderType: "1080p",
+
+			gamePreviewLoading: false,
 		};
 	}
 
@@ -243,6 +256,10 @@ export class CinematicEditor extends Component<ICinematicEditorProps, ICinematic
 		}
 
 		this.stop();
+
+		if (this.gamePreview.active) {
+			this.gamePreview.stop();
+		}
 	}
 
 	private _handleUndoRedo(): void {
@@ -370,11 +387,11 @@ export class CinematicEditor extends Component<ICinematicEditorProps, ICinematic
 		group.goToFrame(frame);
 		group.pause();
 
-		syncAnimationGroupsToFrame(frame, this.cinematic, {
+		syncAnimationGroupsToFrame(frame, this.getPreviewCinematic(), {
 			pauseAfterSync: true,
 		});
 
-		this.editor.layout.preview.scene.lights.forEach((light) => {
+		this.getPreviewScene().lights.forEach((light) => {
 			updateLightShadowMapRefreshRate(light);
 		});
 
@@ -395,6 +412,10 @@ export class CinematicEditor extends Component<ICinematicEditorProps, ICinematic
 	}
 
 	public prepareTemporaryAnimationGroup(): void {
+		if (this.gamePreview.active) {
+			return this.gamePreview.setPostProcessReferences();
+		}
+
 		setDefaultRenderingPipelineRef(getDefaultRenderingPipeline() as any);
 		setSSAO2RenderingPipelineRef(getSSAO2RenderingPipeline() as any);
 		setSSRRenderingPipelineRef(getSSRRenderingPipeline() as any);
@@ -405,9 +426,12 @@ export class CinematicEditor extends Component<ICinematicEditorProps, ICinematic
 	public createTemporaryAnimationGroup(): AnimationGroup {
 		this.prepareTemporaryAnimationGroup();
 
-		const scene = this.props.editor.layout.preview.scene;
+		const scene = this.getPreviewScene();
 
-		this._temporaryAnimationGroup ??= generateCinematicAnimationGroup(this.cinematic, scene as any) as any;
+		// Script tracks play the scripts of the game: only in the played scene, where the game made them.
+		this._temporaryAnimationGroup ??= generateCinematicAnimationGroup(this.getPreviewCinematic(), scene as any, {
+			getScriptInstance: this.gamePreview.active ? this.gamePreview.getScriptInstance : () => null,
+		}) as any;
 
 		if (this._temporaryAnimationGroup) {
 			const index = scene.animationGroups.indexOf(this._temporaryAnimationGroup);
@@ -422,6 +446,50 @@ export class CinematicEditor extends Component<ICinematicEditorProps, ICinematic
 	public disposeTemporaryAnimationGroup(): void {
 		this._temporaryAnimationGroup?.dispose();
 		this._temporaryAnimationGroup = null;
+
+		this.gamePreview.resetCinematic();
+	}
+
+	/**
+	 * Returns the scene where the cinematic is previewed: the played scene while previewing with the code of the game.
+	 */
+	public getPreviewScene(): Scene {
+		return this.gamePreview.active ? this.gamePreview.scene! : this.props.editor.layout.preview.scene;
+	}
+
+	/**
+	 * Returns the cinematic as it is previewed: parsed in the played scene while previewing with the code of the game.
+	 */
+	public getPreviewCinematic(): ICinematic {
+		return this.gamePreview.active ? this.gamePreview.getCinematic(this.cinematic) : this.cinematic;
+	}
+
+	/**
+	 * Starts or stops previewing the cinematic with the code of the game: the scene is played, as the Play button does,
+	 * and the cinematic is played in the played scene, with the scripts of its script tracks.
+	 */
+	public async toggleGamePreview(): Promise<void> {
+		this.stop();
+		this.disposeTemporaryAnimationGroup();
+
+		if (this.gamePreview.active) {
+			this.gamePreview.stop();
+			return this.forceUpdate();
+		}
+
+		this.setState({ gamePreviewLoading: true });
+
+		const started = await this.gamePreview.start();
+
+		this.setState({ gamePreviewLoading: false });
+
+		if (started) {
+			this.updateTracksAtCurrentTime();
+		} else {
+			toast.error("Failed to play the scene to preview the cinematic with the code of the game.");
+		}
+
+		this.forceUpdate();
 	}
 
 	public play(): void {
@@ -431,7 +499,7 @@ export class CinematicEditor extends Component<ICinematicEditorProps, ICinematic
 			return;
 		}
 
-		const scene = this.props.editor.layout.preview.scene;
+		const scene = this.getPreviewScene();
 		const engine = this.props.editor.layout.preview.engine;
 
 		saveSceneState(scene);
@@ -458,8 +526,8 @@ export class CinematicEditor extends Component<ICinematicEditorProps, ICinematic
 		const group = this.createTemporaryAnimationGroup();
 		group.start(false, 1.0, frame, endFrame < getCinematicFramesCount(this.cinematic) ? endFrame : undefined);
 
-		syncSoundsToFrame(frame, this.cinematic);
-		syncAnimationGroupsToFrame(frame, this.cinematic, {
+		syncSoundsToFrame(frame, this.getPreviewCinematic());
+		syncAnimationGroupsToFrame(frame, this.getPreviewCinematic(), {
 			pauseAfterSync: false,
 		});
 
@@ -502,9 +570,11 @@ export class CinematicEditor extends Component<ICinematicEditorProps, ICinematic
 		}
 
 		// Stop all sounds
-		this.cinematic.sequences.forEach((sequence) => {
-			sequence.tracks.forEach((track) => {
-				track.sound?.stop();
+		[this.cinematic, this.getPreviewCinematic()].forEach((cinematic) => {
+			cinematic.sequences.forEach((sequence) => {
+				sequence.tracks.forEach((track) => {
+					track.sound?.stop();
+				});
 			});
 		});
 

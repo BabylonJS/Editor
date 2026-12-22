@@ -1,4 +1,4 @@
-import { ICinematicAnimationGroup, ICinematicKey, ICinematicKeyCut, ICinematicKeyEvent, ICinematicSound, ICinematicTrack } from "babylonjs-editor-tools";
+import { ICinematicAnimationGroup, ICinematicKey, ICinematicKeyCut, ICinematicKeyEvent, ICinematicScriptClip, ICinematicSound, ICinematicTrack } from "babylonjs-editor-tools";
 
 import { registerUndoRedo } from "../../../../tools/undoredo";
 
@@ -89,4 +89,21 @@ export function removeAnimationGroupKey(cinematicEditor: CinematicEditor, track:
 	});
 
 	cinematicEditor.forceUpdate();
+}
+
+export function removeScriptClip(cinematicEditor: CinematicEditor, track: ICinematicTrack, clip: ICinematicScriptClip) {
+	const index = track.scriptClips!.indexOf(clip);
+	if (index === -1) {
+		return;
+	}
+
+	registerUndoRedo({
+		executeRedo: true,
+		undo: () => track.scriptClips!.splice(index, 0, clip),
+		redo: () => track.scriptClips!.splice(index, 1),
+	});
+
+	cinematicEditor.inspector.setEditedObject(null, null);
+	cinematicEditor.forceUpdate();
+	cinematicEditor.updateTracksAtCurrentTime();
 }

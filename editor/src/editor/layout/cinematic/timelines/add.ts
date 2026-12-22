@@ -1,6 +1,8 @@
 import { AnimationGroup } from "babylonjs";
 import { ICinematicAnimationGroup, ICinematicKey, ICinematicKeyCut, ICinematicKeyEvent, ICinematicSound, ICinematicTrack, isCinematicKeyCut } from "babylonjs-editor-tools";
 
+import { createCinematicScriptClip, getCachedCinematicScriptClipDefinition } from "../tools/script";
+
 import { showAlert } from "../../../../ui/dialog";
 
 import { registerUndoRedo } from "../../../../tools/undoredo";
@@ -236,4 +238,42 @@ export function addAnimationGroupKey(cinematicEditor: CinematicEditor, track: IC
 		rightClickPositionX: null,
 	});
 	cinematicEditor.forceUpdate();
+}
+
+export function addScriptClip(cinematicEditor: CinematicEditor, track: ICinematicTrack, positionX?: number | null) {
+	positionX ??= cinematicEditor.timelines.state.rightClickPositionX;
+
+	if (positionX === null || !track.scriptClips) {
+		return;
+	}
+
+	const frame = Math.round(positionX / cinematicEditor.state.timelinesScale);
+	const existingClip = track.scriptClips.find((clip) => clip.frame === frame);
+
+	if (existingClip) {
+		return;
+	}
+
+	// The default values of the parameters are the ones the script declares, read when the script was chosen.
+	const clip = createCinematicScriptClip(frame, track.script ? getCachedCinematicScriptClipDefinition(track.script) : null);
+
+	registerUndoRedo({
+		executeRedo: true,
+		undo: () => {
+			const index = track.scriptClips!.indexOf(clip);
+			if (index !== -1) {
+				track.scriptClips!.splice(index, 1);
+			}
+		},
+		redo: () => track.scriptClips!.push(clip),
+		action: () => cinematicEditor.timelines.sortAnimationsKeys(),
+	});
+
+	cinematicEditor.timelines.setState({
+		rightClickPositionX: null,
+	});
+
+	cinematicEditor.forceUpdate();
+	cinematicEditor.inspector.setEditedObject(clip, track);
+	cinematicEditor.updateTracksAtCurrentTime();
 }

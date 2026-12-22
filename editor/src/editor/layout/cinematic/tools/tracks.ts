@@ -32,5 +32,10 @@ export function isTrackInFilter(track: ICinematicTrack, filter: string): boolean
 		matchesSound = track.sound._url.toLowerCase().includes(lowerFilter);
 	}
 
-	return matchesNode || matchesProperty || matchesAnimationGroup || matchesSound || matchesEvent;
+	let matchesScript = false;
+	if (track.script) {
+		matchesScript = track.script.toLowerCase().includes(lowerFilter);
+	}
+
+	return matchesNode || matchesProperty || matchesAnimationGroup || matchesSound || matchesEvent || matchesScript;
 }

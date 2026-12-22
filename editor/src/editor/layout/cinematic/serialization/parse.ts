@@ -110,8 +110,11 @@ export function parseCinematicTrack(track: ICinematicTrack, scene: Scene) {
 			return result;
 		}),
 
-		// A track whose animated property isn't chosen yet has no keys.
-		keyFrameAnimations: animationType !== null ? parseKeyFrameAnimations(track.keyFrameAnimations ?? [], animationType) : node ? [] : null,
+		script: track.script,
+		scriptClips: track.scriptClips,
+
+		// A track whose animated property isn't chosen yet has no keys. A script track has a node and no property.
+		keyFrameAnimations: animationType !== null ? parseKeyFrameAnimations(track.keyFrameAnimations ?? [], animationType) : node && !track.scriptClips ? [] : null,
 	};
 }
 

@@ -72,6 +72,7 @@ import { enableOcclusionCulling } from "../../tools/scene/optimizations/occlusio
 import { isSprite, isSpriteManagerNode, isSpriteMapNode } from "../../tools/guards/sprites";
 import { enableCascadedShadowsCulling } from "../../tools/scene/optimizations/cascaded-shadows";
 import { checkProjectCachedCompressedTextures, initializeKtx2Decoder } from "../../tools/assets/ktx";
+import { initializeDracoDecoder } from "../../tools/assets/draco";
 import { defaultGizmoSnapPreferences, IGizmoSnapPreferences, roundGizmoSnapSteps } from "../../tools/scene/gizmo";
 import { isAbstractMesh, isAnyTransformNode, isCamera, isCollisionInstancedMesh, isCollisionMesh, isLight, isNode } from "../../tools/guards/nodes";
 
@@ -531,6 +532,7 @@ export class EditorPreview extends Component<IEditorPreviewProps, IEditorPreview
 		await waitUntil(() => this.props.editor.path);
 
 		initializeKtx2Decoder(this.props.editor.path!);
+		initializeDracoDecoder(this.props.editor.path!);
 		await Promise.all([await initializeRecast(this.props.editor), await initializeHavok(this.props.editor.path!)]);
 
 		SceneLoaderFlags.ShowLoadingScreen = false;
@@ -674,7 +676,9 @@ export class EditorPreview extends Component<IEditorPreviewProps, IEditorPreview
 			audioEngine: true,
 			adaptToDeviceRatio: true,
 			glslangOptions: {
-				glslang: this._glslang,
+				// A promise: Babylon calls "then" on what it is given here (prepareGlslangAndTintAsync), and an instance made
+				// that throw, leaving every GLSL shader (node materials...) never compiled with WebGPU.
+				glslang: Promise.resolve(this._glslang),
 			},
 			twgslOptions: {
 				twgsl: this._twgsl,

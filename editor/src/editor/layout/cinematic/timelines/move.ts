@@ -35,7 +35,7 @@ export function configureDivEvents(options: IConfigureDivEventsOptions) {
 		let mouseUpListener: (event: globalThis.MouseEvent) => void;
 		let mouseMoveListener: (event: globalThis.MouseEvent) => void;
 
-		if (options.cinematicKey.type !== "group" && options.cinematicKey.type !== "sound" && getKeyFrame(options.cinematicKey) === 0) {
+		if (options.cinematicKey.type !== "group" && options.cinematicKey.type !== "sound" && options.cinematicKey.type !== "script" && getKeyFrame(options.cinematicKey) === 0) {
 			return document.body.addEventListener(
 				"mouseup",
 				(mouseUpListener = (ev) => {
@@ -78,6 +78,15 @@ export function configureDivEvents(options: IConfigureDivEventsOptions) {
 						result.push({
 							key: sound,
 							startPosition: sound.frame,
+						});
+					}
+				});
+
+				track.scriptClips?.forEach((clip) => {
+					if (clip.frame >= startPosition) {
+						result.push({
+							key: clip,
+							startPosition: clip.frame,
 						});
 					}
 				});
@@ -214,6 +223,7 @@ export function registerKeysMovedUndoRedo(cinematicEditor: CinematicEditor, anim
 				.flatMap((sequence) => sequence.tracks)
 				.forEach((track) => {
 					track.animationGroups?.sort((a, b) => a.frame - b.frame);
+					track.scriptClips?.sort((a, b) => a.frame - b.frame);
 					track.keyFrameAnimations?.sort((a, b) => {
 						const frameA = isCinematicKeyCut(a) ? a.key1.frame : a.frame;
 						const frameB = isCinematicKeyCut(b) ? b.key1.frame : b.frame;

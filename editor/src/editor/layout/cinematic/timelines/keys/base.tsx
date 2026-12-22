@@ -3,7 +3,16 @@ import { Component, ReactNode } from "react";
 import { FaExchangeAlt } from "react-icons/fa";
 import { AiOutlineClose } from "react-icons/ai";
 
-import { CinematicKeyType, ICinematicTrack, isCinematicGroup, isCinematicKey, isCinematicKeyCut, isCinematicKeyEvent, isCinematicSound } from "babylonjs-editor-tools";
+import {
+	CinematicKeyType,
+	ICinematicTrack,
+	isCinematicGroup,
+	isCinematicKey,
+	isCinematicKeyCut,
+	isCinematicKeyEvent,
+	isCinematicScriptClip,
+	isCinematicSound,
+} from "babylonjs-editor-tools";
 
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../../../../ui/shadcn/ui/tooltip";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "../../../../../ui/shadcn/ui/context-menu";
@@ -19,6 +28,7 @@ import { CinematicEditorSoundKey } from "./sound";
 import { CinematicEditorEventKey } from "./event";
 import { CinematicEditorPropertyKey } from "./property";
 import { CinematicEditorAnimationGroupKey } from "./animation-group";
+import { CinematicEditorScriptClipKey } from "./script";
 
 export interface ICinematicEditorKeyBaseProps {
 	cinematicEditor: CinematicEditor;
@@ -129,6 +139,18 @@ export class CinematicEditorKeyBase extends Component<ICinematicEditorKeyBasePro
 
 		if (isCinematicKeyEvent(this.props.cinematicKey)) {
 			return <CinematicEditorEventKey cinematicEditor={this.props.cinematicEditor} scale={this.props.scale} move={this.state.move} cinematicKey={this.props.cinematicKey} />;
+		}
+
+		if (isCinematicScriptClip(this.props.cinematicKey)) {
+			return (
+				<CinematicEditorScriptClipKey
+					cinematicEditor={this.props.cinematicEditor}
+					scale={this.props.scale}
+					move={this.state.move}
+					track={this.props.track}
+					cinematicKey={this.props.cinematicKey}
+				/>
+			);
 		}
 
 		if (isCinematicGroup(this.props.cinematicKey)) {

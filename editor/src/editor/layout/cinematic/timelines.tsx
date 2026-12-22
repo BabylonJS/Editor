@@ -15,8 +15,8 @@ import { CinematicEditorTracker } from "./tracker";
 import { isTrackInFilter } from "./tools/tracks";
 
 import { CinematicEditorKeyBase } from "./timelines/keys/base";
-import { addAnimationGroupKey, addAnimationKey, addEventKey, addSoundKey } from "./timelines/add";
-import { removeAnimationGroupKey, removeAnimationKey, removeEventKey, removeSoundKey } from "./timelines/remove";
+import { addAnimationGroupKey, addAnimationKey, addEventKey, addScriptClip, addSoundKey } from "./timelines/add";
+import { removeAnimationGroupKey, removeAnimationKey, removeEventKey, removeScriptClip, removeSoundKey } from "./timelines/remove";
 
 export interface ICinematicEditorTimelinesProps {
 	scale: number;
@@ -148,6 +148,17 @@ export class CinematicEditorTimelines extends Component<ICinematicEditorTimeline
 								onRemoved={() => removeAnimationGroupKey(this.props.cinematicEditor, track, animationGroup)}
 							/>
 						))}
+
+						{track.scriptClips?.map((clip, index) => (
+							<CinematicEditorKeyBase
+								key={index}
+								track={track}
+								scale={this.props.scale}
+								cinematicKey={clip}
+								cinematicEditor={this.props.cinematicEditor}
+								onRemoved={() => removeScriptClip(this.props.cinematicEditor, track, clip)}
+							/>
+						))}
 					</div>
 				</ContextMenuTrigger>
 
@@ -210,6 +221,20 @@ export class CinematicEditorTimelines extends Component<ICinematicEditorTimeline
 								onClick={() => addEventKey(this.props.cinematicEditor, track, this.props.currentTime * this.props.scale)}
 							>
 								<AiOutlinePlus className="w-5 h-5" /> Add Event At Tracker Position
+							</ContextMenuItem>
+						</>
+					)}
+
+					{track.scriptClips && (
+						<>
+							<ContextMenuItem className="flex items-center gap-2" onClick={() => addScriptClip(this.props.cinematicEditor, track)}>
+								<AiOutlinePlus className="w-5 h-5" /> Add Clip Here
+							</ContextMenuItem>
+							<ContextMenuItem
+								className="flex items-center gap-2"
+								onClick={() => addScriptClip(this.props.cinematicEditor, track, this.props.currentTime * this.props.scale)}
+							>
+								<AiOutlinePlus className="w-5 h-5" /> Add Clip at Tracker Position
 							</ContextMenuItem>
 						</>
 					)}
@@ -281,6 +306,10 @@ export class CinematicEditorTimelines extends Component<ICinematicEditorTimeline
 				});
 
 				track.sounds?.sort((a, b) => {
+					return a.frame - b.frame;
+				});
+
+				track.scriptClips?.sort((a, b) => {
 					return a.frame - b.frame;
 				});
 

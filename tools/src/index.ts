@@ -55,6 +55,7 @@ export * from "./cinematic/generate";
 export * from "./cinematic/sequences";
 export * from "./cinematic/guards";
 export * from "./cinematic/cinematic";
+export * from "./cinematic/script";
 
 export * from "./loading/database/indexdb";
 export * from "./loading/database/database";

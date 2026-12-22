@@ -1,7 +1,7 @@
 import { Component, ReactNode } from "react";
 
 import { Tools } from "babylonjs";
-import { ICinematicTrack, isCinematicKey, isCinematicKeyCut, isCinematicSound, isCinematicGroup, isCinematicKeyEvent } from "babylonjs-editor-tools";
+import { ICinematicTrack, isCinematicKey, isCinematicKeyCut, isCinematicSound, isCinematicGroup, isCinematicKeyEvent, isCinematicScriptClip } from "babylonjs-editor-tools";
 
 import { CinematicEditor } from "./editor";
 
@@ -10,6 +10,7 @@ import { CinematicEditorKeyCutInspector } from "./inspector/key-cut";
 import { CinematicEditorSoundKeyInspector } from "./inspector/sound";
 import { CinematicEditorBaseEventKeyInspector } from "./inspector/events/base";
 import { CinematicEditorAnimationGroupKeyInspector } from "./inspector/animation-group";
+import { CinematicEditorScriptClipInspector } from "./inspector/script";
 
 export interface ICinematicEditorInspectorProps {
 	cinematicEditor: CinematicEditor;
@@ -92,6 +93,17 @@ export class CinematicEditorInspector extends Component<ICinematicEditorInspecto
 		if (isCinematicGroup(this.state.editedObject)) {
 			return (
 				<CinematicEditorAnimationGroupKeyInspector
+					key={Tools.RandomId()}
+					track={this.state.editedTrack}
+					cinematicKey={this.state.editedObject}
+					cinematicEditor={this.props.cinematicEditor}
+				/>
+			);
+		}
+
+		if (isCinematicScriptClip(this.state.editedObject)) {
+			return (
+				<CinematicEditorScriptClipInspector
 					key={Tools.RandomId()}
 					track={this.state.editedTrack}
 					cinematicKey={this.state.editedObject}

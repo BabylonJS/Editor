@@ -64,6 +64,9 @@ function parseCinematicTrack(track: ICinematicTrack, scene: Scene): ICinematicTr
 		defaultRenderingPipeline: track.defaultRenderingPipeline,
 		volumetricLightScattering: track.volumetricLightScattering,
 		animationGroupWeight: track.animationGroupWeight,
+
+		script: track.script,
+		scriptClips: track.scriptClips,
 		animationGroup: track.animationGroup ? scene.getAnimationGroupByName(track.animationGroup) : null,
 		animationGroups: track.animationGroups,
 

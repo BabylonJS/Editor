@@ -100,8 +100,8 @@ interface ICinematicEditorSequencePreviewProps {
 }
 
 /**
- * Draws where the sequence has keys (diamonds, cuts in orange like in the timelines), sounds (green bars, above) and
- * animation groups (bars, below) so sequences can be recognized at a glance.
+ * Draws where the sequence has keys (diamonds, cuts in orange like in the timelines), sounds (green bars, above),
+ * animation groups and script clips (bars, below, the clips in blue) so sequences can be recognized at a glance.
  */
 function CinematicEditorSequencePreview(props: ICinematicEditorSequencePreviewProps): ReactNode {
 	if (!props.framesCount) {
@@ -145,6 +145,16 @@ function CinematicEditorSequencePreview(props: ICinematicEditorSequencePreviewPr
 					key={ranges.length}
 					className="absolute bottom-[3px] h-[3px] rounded-full bg-foreground/30"
 					style={{ left: getPosition(animationGroup.frame), width: getPosition(getCinematicAnimationGroupFramesCount(animationGroup)) }}
+				/>
+			);
+		});
+
+		track.scriptClips?.forEach((clip) => {
+			ranges.push(
+				<div
+					key={ranges.length}
+					className="absolute bottom-[3px] h-[3px] rounded-full bg-blue-500/60"
+					style={{ left: getPosition(clip.frame), width: getPosition(clip.duration) }}
 				/>
 			);
 		});

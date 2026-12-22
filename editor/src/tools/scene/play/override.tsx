@@ -1,3 +1,4 @@
+import { ipcRenderer } from "electron";
 import { isAbsolute } from "path";
 import { join, dirname } from "path/posix";
 
@@ -6,6 +7,9 @@ import { Engine, WebRequest, Observable, Observer, ExitPointerlock, ExitFullscre
 import { getCurrentCallStack, isValidUrl } from "../../tools";
 
 import { Editor } from "../../../editor/main";
+
+import { provideBabylonInternals } from "./internals";
+import { releaseRecastObjectsOfPlay, saveRecastObjects } from "./recast";
 
 const savedConsoleMethods: Record<string, any> = {
 	log: console.log,
@@ -46,9 +50,11 @@ const savedObservableMethods: Record<string, any> = {
 	clear: Observable.prototype.clear,
 };
 
-const savedHtmlElementMethods: Record<string, any> = {
-	addEventListener: HTMLElement.prototype.addEventListener,
-	removeEventListener: HTMLElement.prototype.removeEventListener,
+// Of every event target (the window and the document too, which are no HTML elements): the listeners the game / application adds to them would
+// stay, run and keep it in memory once it is stopped.
+const savedEventTargetMethods: Record<string, any> = {
+	addEventListener: EventTarget.prototype.addEventListener,
+	removeEventListener: EventTarget.prototype.removeEventListener,
 };
 
 const savedObservableListeners: {
@@ -57,10 +63,11 @@ const savedObservableListeners: {
 	observable: Observable<any>;
 }[] = [];
 
-const savedHtmlElementListeners: {
-	element: HTMLElement;
+const savedEventTargetListeners: {
+	target: EventTarget;
 	type: string;
 	listener: EventListenerOrEventListenerObject;
+	options?: boolean | AddEventListenerOptions;
 }[] = [];
 
 const savedTimeoutIds: number[] = [];
@@ -71,6 +78,10 @@ const savedIntervalIds: number[] = [];
  * This function restores all the orignal methods for all object that have been overridden.
  */
 export function restorePlayOverrides(editor: Editor) {
+	ipcRenderer.sendSync("editor:play-public-directory", null);
+
+	releaseRecastObjectsOfPlay();
+
 	console.log = savedConsoleMethods.log;
 	console.info = savedConsoleMethods.info;
 	console.warn = savedConsoleMethods.warn;
@@ -119,13 +130,14 @@ export function restorePlayOverrides(editor: Editor) {
 	});
 	savedObservableListeners.splice(0, savedObservableListeners.length);
 
-	HTMLElement.prototype.addEventListener = savedHtmlElementMethods.addEventListener;
-	HTMLElement.prototype.removeEventListener = savedHtmlElementMethods.removeEventListener;
+	EventTarget.prototype.addEventListener = savedEventTargetMethods.addEventListener;
+	EventTarget.prototype.removeEventListener = savedEventTargetMethods.removeEventListener;
 
-	savedHtmlElementListeners.forEach((listener) => {
-		listener.element.removeEventListener(listener.type, listener.listener);
+	savedEventTargetListeners.forEach((listener) => {
+		// With the options it was added with: a listener added for the capture phase is only removed for it.
+		listener.target.removeEventListener(listener.type, listener.listener, listener.options);
 	});
-	savedHtmlElementListeners.splice(0, savedHtmlElementListeners.length);
+	savedEventTargetListeners.splice(0, savedEventTargetListeners.length);
 
 	// Restore engine state
 	const engine = editor.layout.preview.engine;
@@ -179,6 +191,14 @@ export function applyOverrides(editor: Editor) {
 	const publicDir = join(projectDir, "public");
 	const publicScene = join(publicDir, "scene");
 
+	// Paths from the root of the site of the game ("/sounds/..."), whatever asks for them, are looked for in "public" (see electron/events/play.ts).
+	ipcRenderer.sendSync("editor:play-public-directory", publicDir);
+
+	// What the scripts may import of the engine that the editor's build of it does not export.
+	provideBabylonInternals();
+
+	saveRecastObjects();
+
 	// Fetch
 	window.fetch = async (input: string | URL | Request, init?: RequestInit) => {
 		if (isValidUrl(input.toString())) {
@@ -193,7 +213,14 @@ export function applyOverrides(editor: Editor) {
 		return savedWindowMethods.fetch.call(window, input, init);
 	};
 
+	// Only the timers the game / application sets itself are cleared when it stops. The engine is shared with the editor: one of its own
+	// timers cleared would never run, like the one flushing "TimingTools.SetImmediate", whose queue would then grow forever (it disposes the
+	// effects of the disposed materials, for example).
 	window.setTimeout = ((callback: (...args: any[]) => void, timeout?: number, ...args: any[]) => {
+		if (!isCalledByProjectCode(projectDir)) {
+			return savedWindowMethods.setTimeout.call(window, callback, timeout, ...args);
+		}
+
 		const id = savedWindowMethods.setTimeout.call(
 			window,
 			(...args: any[]) => {
@@ -223,7 +250,9 @@ export function applyOverrides(editor: Editor) {
 
 	window.setInterval = (handler: TimerHandler, timeout?: number) => {
 		const id = savedWindowMethods.setInterval.call(window, handler, timeout);
-		savedIntervalIds.push(id);
+		if (isCalledByProjectCode(projectDir)) {
+			savedIntervalIds.push(id);
+		}
 		return id;
 	};
 
@@ -238,36 +267,39 @@ export function applyOverrides(editor: Editor) {
 		return savedWindowMethods.clearInterval.call(window, id);
 	};
 
-	// HTML Element
-	HTMLElement.prototype.addEventListener = function (type: string, listener: EventListenerOrEventListenerObject, ...args: any[]) {
+	// Event targets
+	EventTarget.prototype.addEventListener = function (type: string, listener: EventListenerOrEventListenerObject, ...args: any[]) {
 		if (!getCurrentCallStack().includes(projectDir)) {
-			return savedHtmlElementMethods.addEventListener.call(this, type, listener, ...args);
+			return savedEventTargetMethods.addEventListener.call(this, type, listener, ...args);
 		}
 
-		savedHtmlElementListeners.push({
+		savedEventTargetListeners.push({
 			type,
 			listener,
-			element: this,
+			// Called without an object ("addEventListener(...)" in the scripts), the method is the one of the window.
+			target: this ?? window,
+			options: args[0],
 		});
 
-		return savedHtmlElementMethods.addEventListener.call(this, type, listener, ...args);
+		return savedEventTargetMethods.addEventListener.call(this, type, listener, ...args);
 	};
 
-	HTMLElement.prototype.removeEventListener = function (type: string, listener: EventListenerOrEventListenerObject, ...args: any[]) {
-		const index = savedHtmlElementListeners.findIndex((config) => {
-			return config.element === this && config.type === type && config.listener === listener;
+	EventTarget.prototype.removeEventListener = function (type: string, listener: EventListenerOrEventListenerObject, ...args: any[]) {
+		const index = savedEventTargetListeners.findIndex((config) => {
+			return config.target === (this ?? window) && config.type === type && config.listener === listener;
 		});
 
 		if (index !== -1) {
-			savedHtmlElementListeners.splice(index, 1);
+			savedEventTargetListeners.splice(index, 1);
 		}
 
-		return savedHtmlElementMethods.removeEventListener.call(this, type, listener, ...args);
+		return savedEventTargetMethods.removeEventListener.call(this, type, listener, ...args);
 	};
 
 	// WebRequest
 	WebRequest.prototype.open = function (method: string, url: string) {
-		if (url && !isAbsolute(url)) {
+		// Like the fetch override: a url (https, data, blob) is no path of the project, the decoders on a CDN for example.
+		if (url && !isAbsolute(url) && !isValidUrl(url)) {
 			url = normalizeUrl(url);
 			url = join(publicDir, url);
 		}
@@ -393,8 +425,19 @@ function normalizeUrl(url: string) {
 }
 
 /**
+ * Returns wether the function that called the overridden method (the frame after the ones of this file) is code of the project: the
+ * compiled scripts of the game / application and what they bundle, unlike the editor and the engine it shares with them.
+ */
+function isCalledByProjectCode(projectDir: string): boolean {
+	const frames = getCurrentCallStack().split("\n").slice(1);
+	const caller = frames.find((frame) => !frame.includes(__filename) && !frame.includes("getCurrentCallStack"));
+
+	return caller?.includes(projectDir) ?? false;
+}
+
+/**
  * Waits for the given duration with the timers of the editor. While the game plays, "window.setTimeout" is the one of
- * the game, whose timers are cleared when it stops: a wait started with it never ends if the game stops meanwhile.
+ * the game, whose timers it sets are cleared when it stops: a wait it starts never ends if the game stops meanwhile.
  * @param duration defines the duration to wait, in milliseconds.
  */
 export function waitWithEditorTimers(duration: number): Promise<void> {

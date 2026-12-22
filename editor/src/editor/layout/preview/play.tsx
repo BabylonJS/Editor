@@ -191,6 +191,14 @@ export class EditorPreviewPlayComponent extends Component<IEditorPreviewPlayComp
 	}
 
 	/**
+	 * Gets the exports of the compiled scripts of the game / application being played (see "src/scripts.ts"), like the
+	 * instances of the scripts attached to the objects of the played scene ("scriptsDictionary").
+	 */
+	public get compiledScriptExports(): any {
+		return this._compiledScriptExports;
+	}
+
+	/**
 	 * Gets wether or not everything is ready to play the current scene of the game / application.
 	 */
 	public get canPlayScene(): boolean {
@@ -254,6 +262,18 @@ export class EditorPreviewPlayComponent extends Component<IEditorPreviewPlayComp
 
 		this.scene?.dispose();
 		this.scene = null;
+
+		// Given by the game / application once its scene was loaded: they are disposed with it and would keep it in memory.
+		setVLSPostProcessRef(null);
+		setSSRRenderingPipelineRef(null);
+		setTAARenderingPipelineRef(null);
+		setMotionBlurPostProcessRef(null);
+		setSSAO2RenderingPipelineRef(null);
+		setDefaultRenderingPipelineRef(null);
+		setVolumetricLightingRenderingPipelineRef(null);
+
+		// Required again on the next play: its module would keep everything of the stopped game / application it references.
+		this._compiledScriptExports = null;
 
 		restorePlayOverrides(this.props.editor);
 
@@ -460,7 +480,16 @@ export class EditorPreviewPlayComponent extends Component<IEditorPreviewPlayComp
 	private _requireCompiledScripts(): void {
 		const scriptPath = join(this._temporaryDirectory!, "play/script.cjs");
 		this._compiledScriptExports = require(scriptPath);
+
+		// Required again on every play: forgotten by the cache and by this module, whose children Node.js adds it to, or all the games played
+		// would stay in memory.
+		const scriptModule = require.cache[nativeJoin(scriptPath)];
 		delete require.cache[nativeJoin(scriptPath)];
+
+		const index = scriptModule ? module.children.indexOf(scriptModule) : -1;
+		if (index !== -1) {
+			module.children.splice(index, 1);
+		}
 	}
 
 	private _clearInterval(): void {

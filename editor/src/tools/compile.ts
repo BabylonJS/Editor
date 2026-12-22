@@ -47,7 +47,8 @@ export async function compileScript(options: ICompilePlayScriptOptions) {
 					.replace(/"@babylonjs\/materials\/?.*"/g, '"babylonjs-materials"')
 					.replace(/"@babylonjs\/post-processes\/?.*"/g, '"babylonjs-post-process"')
 					.replace(/"@babylonjs\/procedural-textures\/?.*"/g, '"babylonjs-procedural-textures"')
-					.replace(/"@babylonjs\/addons\/?.*"/g, '"babylonjs-addons"')
+					// "@babylonjs/addons" is bundled, its own imports of the core going to "babylonjs" as above: the UMD build of
+					// "babylonjs-addons" doesn't export all of it (RecastJSCrowd, that a game's crowd may extend, is missing).
 					.replace(/import\.meta\.dirname/g, "__dirname")
 					.replace(/import\("/g, 'require("');
 

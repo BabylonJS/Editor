@@ -1,6 +1,6 @@
 import { SlGraph } from "react-icons/sl";
 import { FaDiamond } from "react-icons/fa6";
-import { IoArrowBack, IoPlay, IoStop } from "react-icons/io5";
+import { IoArrowBack, IoGameController, IoPlay, IoStop } from "react-icons/io5";
 
 import { Slider } from "../../../ui/shadcn/ui/slider";
 import { Button } from "../../../ui/shadcn/ui/button";
@@ -88,6 +88,27 @@ export function CinematicEditorToolbar(props: ICinematicEditorToolbarProps) {
 
 			{/* Right */}
 			<div className="flex gap-2 items-center pr-2">
+				<TooltipProvider delayDuration={0}>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								disabled={props.cinematicEditor.state.gamePreviewLoading}
+								variant={props.cinematicEditor.gamePreview.active ? "secondary" : "ghost"}
+								onClick={() => props.cinematicEditor.toggleGamePreview()}
+								className="flex items-center gap-2 h-8 px-2 py-0.5 text-xs"
+							>
+								<IoGameController className={`w-5 h-5 ${props.cinematicEditor.gamePreview.active ? "fill-blue-400" : ""}`} />
+								{props.cinematicEditor.state.gamePreviewLoading ? "Loading game..." : "Game"}
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent className="max-w-80">
+							{props.cinematicEditor.gamePreview.active
+								? "Stop previewing with the code of the game (stops playing the scene)."
+								: "Preview with the code of the game: plays the scene, as the Play button does, and the cinematic in it. Script tracks run the scripts of the game only there."}
+						</TooltipContent>
+					</Tooltip>
+				</TooltipProvider>
+
 				<Slider
 					min={0.1}
 					max={5}

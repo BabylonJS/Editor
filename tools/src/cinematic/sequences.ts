@@ -27,7 +27,7 @@ export function getCinematicAnimationGroupFramesCount(animationGroup: ICinematic
 }
 
 /**
- * Returns the number of frames of the given sequence: a sequence lasts until its last key, event, sound or animation group.
+ * Returns the number of frames of the given sequence: a sequence lasts until its last key, event, sound, animation group or script clip.
  * @param sequence defines the reference to the sequence to get its number of frames.
  */
 export function getCinematicSequenceFramesCount(sequence: ICinematicSequence): number {
@@ -52,6 +52,10 @@ export function getCinematicSequenceFramesCount(sequence: ICinematicSequence): n
 
 		track.animationGroups?.forEach((animationGroup) => {
 			framesCount = Math.max(framesCount, animationGroup.frame + getCinematicAnimationGroupFramesCount(animationGroup));
+		});
+
+		track.scriptClips?.forEach((clip) => {
+			framesCount = Math.max(framesCount, clip.frame + clip.duration);
 		});
 	});
 
@@ -145,14 +149,17 @@ export function mergeCinematicSequences(cinematic: ICinematic): ICinematicTrack[
 
 /**
  * Returns the object that identifies what the given track animates, so tracks animating the same target in several
- * sequences can be merged. Events are never merged.
+ * sequences can be merged. Events are never merged, script tracks are merged by node and script.
  */
 function getTrackTarget(track: ICinematicTrack, propertyTargets: Map<unknown, Map<string, object>>): unknown {
 	if (track.keyFrameEvents) {
 		return null;
 	}
 
-	if (track.propertyPath) {
+	// A script track plays the script of its node: the clips of a same script in several sequences are given to it together.
+	const property = track.propertyPath ?? (track.script ? `script:${track.script}` : null);
+
+	if (property) {
 		const object = track.defaultRenderingPipeline ? "defaultRenderingPipeline" : track.volumetricLightScattering ? "volumetricLightScattering" : track.node;
 		if (!object) {
 			return null;
@@ -164,10 +171,10 @@ function getTrackTarget(track: ICinematicTrack, propertyTargets: Map<unknown, Ma
 			propertyTargets.set(object, properties);
 		}
 
-		let target = properties.get(track.propertyPath);
+		let target = properties.get(property);
 		if (!target) {
 			target = {};
-			properties.set(track.propertyPath, target);
+			properties.set(property, target);
 		}
 
 		return target;
@@ -192,6 +199,7 @@ function mergeTrackParts(parts: ICinematicTrackPart[]): ICinematicTrack {
 		animationGroups: mergeFrameItems(parts, (track) => track.animationGroups),
 		sounds: mergeFrameItems(parts, (track) => track.sounds),
 		keyFrameEvents: mergeFrameItems(parts, (track) => track.keyFrameEvents),
+		scriptClips: mergeFrameItems(parts, (track) => track.scriptClips),
 	};
 }
 
