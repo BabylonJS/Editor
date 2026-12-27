@@ -78,7 +78,7 @@ export interface IPreloadAssetsToDatabaseOptions {
  */
 export async function preloadAssetsToDatabase(databaseName: string, rootUrl: string, options?: IPreloadAssetsToDatabaseOptions) {
 	const promises: Promise<void>[] = [];
-	const scenesUsedFiles = await loadJsonFile<ScenesUsedFilesType>(`${rootUrl}scenes-used-files.json`);
+	const scenesUsedFiles = await loadJsonFile<ScenesUsedFilesType>(`${rootUrl}scenes-used-files.json?${Date.now()}`);
 
 	// Create filters
 	let filters: IPreloadAssetsFilterOptions[] = [];

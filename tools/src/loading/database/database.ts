@@ -40,6 +40,23 @@ export async function createAndOpenDatabase(name: string, urlToScene: string) {
  */
 const codeFilesRegex = /\.(js|mjs|cjs|wasm)($|[?#])/i;
 
+/**
+ * Appends the manifest version as a query parameter when fetching from the network so stale CDN or browser
+ * HTTP caches cannot be written into IndexedDB under a newer manifest version.
+ */
+export function appendVersionToUrl(url: string, version: number | null): string {
+	if (version === null || /^(data|blob):/i.test(url)) {
+		return url;
+	}
+
+	const hashIndex = url.indexOf("#");
+	const baseUrl = hashIndex !== -1 ? url.slice(0, hashIndex) : url;
+	const hash = hashIndex !== -1 ? url.slice(hashIndex) : "";
+	const separator = baseUrl.includes("?") ? "&" : "?";
+
+	return `${baseUrl}${separator}v=${version}${hash}`;
+}
+
 interface _IVersionObjectStore {
 	url: string;
 	version: number;
@@ -146,30 +163,35 @@ export class Database implements IOfflineProvider {
 			});
 		}
 
-		const loadingPromise = new Promise<string>(async (resolve) => {
-			const version = await this._getFileVersionForUrl(url);
-			if (version !== this._manifestVersion) {
-				data = await loadFile(url, "blob");
+		const loadingPromise = new Promise<string | null>(async (resolve) => {
+			try {
+				const version = await this._getFileVersionForUrl(url);
+				if (version !== this._manifestVersion) {
+					data = await loadFile(appendVersionToUrl(url, this._manifestVersion), "blob");
 
-				await Promise.all([
-					putInIndexDB<_IFilesObjectStore>(this._database!, "images", { url, data }),
-					putInIndexDB<_IVersionObjectStore>(this._database!, "versions", {
-						url,
-						version: this._manifestVersion!,
-					}),
-				]);
-			} else {
-				data = (await getFromIndexDB<_IFilesObjectStore>(this._database!, "images", url))?.data ?? null;
+					await Promise.all([
+						putInIndexDB<_IFilesObjectStore>(this._database!, "images", { url, data }),
+						putInIndexDB<_IVersionObjectStore>(this._database!, "versions", {
+							url,
+							version: this._manifestVersion!,
+						}),
+					]);
+				} else {
+					data = (await getFromIndexDB<_IFilesObjectStore>(this._database!, "images", url))?.data ?? null;
+				}
+			} catch (e) {
+				data = null;
 			}
 
 			if (data !== null) {
 				const objectUrl = URL.createObjectURL(data);
 				image.src = objectUrl;
+				resolve(image.src);
 			} else {
+				this._loadFilePromises.delete(url);
 				image.src = url;
+				resolve(null);
 			}
-
-			resolve(image.src);
 		});
 
 		this._loadFilePromises.set(url, loadingPromise);
@@ -180,7 +202,7 @@ export class Database implements IOfflineProvider {
 			throw new Error("Database is not available");
 		}
 
-		const data = await loadFile(url, "blob");
+		const data = await loadFile(appendVersionToUrl(url, this._manifestVersion), "blob");
 
 		await Promise.all([
 			putInIndexDB<_IFilesObjectStore>(this._database, "images", { url, data }),
@@ -236,24 +258,29 @@ export class Database implements IOfflineProvider {
 		}
 
 		const loadingPromise = new Promise<any>(async (resolve) => {
-			const version = await this._getFileVersionForUrl(url);
-			if (version !== this._manifestVersion) {
-				data = await loadFile(url, useArrayBuffer ? "arraybuffer" : "text", progressCallBack);
+			try {
+				const version = await this._getFileVersionForUrl(url);
+				if (version !== this._manifestVersion) {
+					data = await loadFile(appendVersionToUrl(url, this._manifestVersion), useArrayBuffer ? "arraybuffer" : "text", progressCallBack);
 
-				await Promise.all([
-					putInIndexDB<_IFilesObjectStore>(this._database!, "files", { url, data }),
-					putInIndexDB<_IVersionObjectStore>(this._database!, "versions", {
-						url,
-						version: this._manifestVersion!,
-					}),
-				]);
-			} else {
-				data = (await getFromIndexDB<_IFilesObjectStore>(this._database!, "files", url))?.data ?? null;
+					await Promise.all([
+						putInIndexDB<_IFilesObjectStore>(this._database!, "files", { url, data }),
+						putInIndexDB<_IVersionObjectStore>(this._database!, "versions", {
+							url,
+							version: this._manifestVersion!,
+						}),
+					]);
+				} else {
+					data = (await getFromIndexDB<_IFilesObjectStore>(this._database!, "files", url))?.data ?? null;
+				}
+			} catch (e) {
+				data = null;
 			}
 
 			if (data !== null) {
 				sceneLoaded(data);
 			} else {
+				this._loadFilePromises.delete(url);
 				errorCallback?.();
 			}
 
@@ -272,7 +299,7 @@ export class Database implements IOfflineProvider {
 			throw new Error(`JavaScript and WebAssembly files can't be stored in the database: "${url}".`);
 		}
 
-		const data = await loadFile(url, useArrayBuffer ? "arraybuffer" : "text", progress);
+		const data = await loadFile(appendVersionToUrl(url, this._manifestVersion), useArrayBuffer ? "arraybuffer" : "text", progress);
 
 		await Promise.all([
 			putInIndexDB<_IFilesObjectStore>(this._database, "files", { url, data }),

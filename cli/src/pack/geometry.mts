@@ -82,6 +82,26 @@ export function configureMeshBinaryInfo(mesh: any, geometriesOffset: number) {
 		offset += mesh._binaryInfo.uvs2AttrDesc.count * Float32Array.BYTES_PER_ELEMENT;
 	}
 
+	if (mesh._binaryInfo.uvs3AttrDesc) {
+		mesh._binaryInfo.uvs3AttrDesc.offset += geometriesOffset;
+		offset += mesh._binaryInfo.uvs3AttrDesc.count * Float32Array.BYTES_PER_ELEMENT;
+	}
+
+	if (mesh._binaryInfo.uvs4AttrDesc) {
+		mesh._binaryInfo.uvs4AttrDesc.offset += geometriesOffset;
+		offset += mesh._binaryInfo.uvs4AttrDesc.count * Float32Array.BYTES_PER_ELEMENT;
+	}
+
+	if (mesh._binaryInfo.uvs5AttrDesc) {
+		mesh._binaryInfo.uvs5AttrDesc.offset += geometriesOffset;
+		offset += mesh._binaryInfo.uvs5AttrDesc.count * Float32Array.BYTES_PER_ELEMENT;
+	}
+
+	if (mesh._binaryInfo.uvs6AttrDesc) {
+		mesh._binaryInfo.uvs6AttrDesc.offset += geometriesOffset;
+		offset += mesh._binaryInfo.uvs6AttrDesc.count * Float32Array.BYTES_PER_ELEMENT;
+	}
+
 	if (mesh._binaryInfo.tangetsAttrDesc) {
 		mesh._binaryInfo.tangetsAttrDesc.offset += geometriesOffset;
 		offset += mesh._binaryInfo.tangetsAttrDesc.count * Float32Array.BYTES_PER_ELEMENT;
@@ -97,9 +117,19 @@ export function configureMeshBinaryInfo(mesh: any, geometriesOffset: number) {
 		offset += mesh._binaryInfo.matricesIndicesAttrDesc.count * Uint32Array.BYTES_PER_ELEMENT;
 	}
 
+	if (mesh._binaryInfo.matricesIndicesExtraAttrDesc) {
+		mesh._binaryInfo.matricesIndicesExtraAttrDesc.offset += geometriesOffset;
+		offset += mesh._binaryInfo.matricesIndicesExtraAttrDesc.count * Uint32Array.BYTES_PER_ELEMENT;
+	}
+
 	if (mesh._binaryInfo.matricesWeightsAttrDesc) {
 		mesh._binaryInfo.matricesWeightsAttrDesc.offset += geometriesOffset;
 		offset += mesh._binaryInfo.matricesWeightsAttrDesc.count * Float32Array.BYTES_PER_ELEMENT;
+	}
+
+	if (mesh._binaryInfo.matricesWeightsExtraAttrDesc) {
+		mesh._binaryInfo.matricesWeightsExtraAttrDesc.offset += geometriesOffset;
+		offset += mesh._binaryInfo.matricesWeightsExtraAttrDesc.count * Float32Array.BYTES_PER_ELEMENT;
 	}
 
 	if (mesh._binaryInfo.indicesAttrDesc) {

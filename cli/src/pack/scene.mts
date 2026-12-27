@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { join, basename, dirname, extname } from "node:path/posix";
 import { setImmediate } from "node:timers/promises";
 
@@ -68,25 +69,32 @@ export async function createBabylonScene(options: ICreateBabylonSceneOptions) {
 			encoding: "utf-8",
 		});
 
-		await Promise.all(
+		const mergedDecalsResult = await Promise.all(
 			mergedDecals.map(async (mesh) => {
-				if (mesh.delayLoadingFile) {
-					collectedGeometries.push({
-						mesh,
-						buffer: await fs.readFile(join(options.sceneFile, "geometries", basename(mesh.delayLoadingFile))),
-					});
+				let buffer: Buffer | null = null;
 
-					if (options.mergeGeometries) {
-						geometriesPath ??= join(options.sceneName, basename(mesh.delayLoadingFile));
-						mesh.delayLoadingFile = geometriesPath;
-					} else {
+				if (mesh.delayLoadingFile) {
+					buffer = await fs.readFile(join(options.sceneFile, "geometries", basename(mesh.delayLoadingFile)));
+
+					if (!options.mergeGeometries) {
 						mesh.delayLoadingFile = join(options.sceneName, basename(mesh.delayLoadingFile));
 					}
 				}
 
-				meshes.push(mesh);
+				return {
+					mesh,
+					buffer,
+				};
 			})
 		);
+
+		mergedDecalsResult.forEach(({ mesh, buffer }) => {
+			if (buffer) {
+				collectedGeometries.push({ mesh, buffer });
+			}
+
+			meshes.push(mesh);
+		});
 
 		mergedDecalsIds = mergedDecals.map((m) => m.metadata?.mergedMeshesIds ?? []).flat();
 	}
@@ -134,18 +142,14 @@ export async function createBabylonScene(options: ICreateBabylonSceneOptions) {
 
 			const isDecal = mesh.metadata?.decal && options.mergeDecals && mergedDecalsIds.includes(mesh.id);
 
+			let meshGeometryBuffer: Buffer | null = null;
+
 			if (mesh.delayLoadingFile) {
 				if (!isDecal) {
-					collectedGeometries.push({
-						mesh,
-						buffer: await fs.readFile(join(options.sceneFile, "geometries", basename(mesh.delayLoadingFile))),
-					});
+					meshGeometryBuffer = await fs.readFile(join(options.sceneFile, "geometries", basename(mesh.delayLoadingFile)));
 				}
 
-				if (options.mergeGeometries) {
-					geometriesPath ??= join(options.sceneName, basename(mesh.delayLoadingFile));
-					mesh.delayLoadingFile = geometriesPath;
-				} else {
+				if (!options.mergeGeometries) {
 					mesh.delayLoadingFile = join(options.sceneName, basename(mesh.delayLoadingFile));
 				}
 			}
@@ -191,7 +195,7 @@ export async function createBabylonScene(options: ICreateBabylonSceneOptions) {
 			});
 
 			// LODs
-			let lodMeshes: any[] = [];
+			const lodMeshes: { lodMesh: any; lodGeometryBuffer: Buffer | null }[] = [];
 			if (data.lods) {
 				mesh.lodMeshIds = [];
 				mesh.lodDistances = [];
@@ -205,16 +209,12 @@ export async function createBabylonScene(options: ICreateBabylonSceneOptions) {
 							return null;
 						}
 
-						if (lodMesh.delayLoadingFile) {
-							collectedGeometries.push({
-								mesh: lodMesh,
-								buffer: await fs.readFile(join(options.sceneFile, "geometries", basename(lodMesh.delayLoadingFile))),
-							});
+						let lodGeometryBuffer: Buffer | null = null;
 
-							if (options.mergeGeometries) {
-								geometriesPath ??= join(options.sceneName, basename(lodMesh.delayLoadingFile));
-								lodMesh.delayLoadingFile = geometriesPath;
-							} else {
+						if (lodMesh.delayLoadingFile) {
+							lodGeometryBuffer = await fs.readFile(join(options.sceneFile, "geometries", basename(lodMesh.delayLoadingFile)));
+
+							if (!options.mergeGeometries) {
 								lodMesh.delayLoadingFile = join(options.sceneName, basename(lodMesh.delayLoadingFile));
 							}
 						}
@@ -225,6 +225,7 @@ export async function createBabylonScene(options: ICreateBabylonSceneOptions) {
 
 						return {
 							lodMesh,
+							lodGeometryBuffer,
 							distanceOrScreenCoverage: lodData.distanceOrScreenCoverage,
 						};
 					})
@@ -232,7 +233,10 @@ export async function createBabylonScene(options: ICreateBabylonSceneOptions) {
 
 				lodsResult.forEach((lodData) => {
 					if (lodData) {
-						lodMeshes.push(lodData.lodMesh);
+						lodMeshes.push({
+							lodMesh: lodData.lodMesh,
+							lodGeometryBuffer: lodData.lodGeometryBuffer,
+						});
 
 						mesh.lodMeshIds.push(lodData.lodMesh.id);
 						mesh.lodDistances.push(lodData.distanceOrScreenCoverage);
@@ -250,6 +254,7 @@ export async function createBabylonScene(options: ICreateBabylonSceneOptions) {
 
 			return {
 				mesh,
+				meshGeometryBuffer,
 				lodMeshes,
 				effectiveMaterials,
 				effectiveMultiMaterials,
@@ -263,10 +268,24 @@ export async function createBabylonScene(options: ICreateBabylonSceneOptions) {
 	meshesResult.forEach((result) => {
 		if (result?.mesh) {
 			meshes.push(result.mesh);
+
+			if (result.meshGeometryBuffer) {
+				collectedGeometries.push({
+					mesh: result.mesh,
+					buffer: result.meshGeometryBuffer,
+				});
+			}
 		}
 
-		result?.lodMeshes.forEach((lodMesh) => {
+		result?.lodMeshes.forEach(({ lodMesh, lodGeometryBuffer }) => {
 			meshes.push(lodMesh);
+
+			if (lodGeometryBuffer) {
+				collectedGeometries.push({
+					mesh: lodMesh,
+					buffer: lodGeometryBuffer,
+				});
+			}
 		});
 
 		result?.effectiveMaterials.forEach((material) => {
@@ -790,7 +809,12 @@ export async function createBabylonScene(options: ICreateBabylonSceneOptions) {
 
 			mergedGeometries.push(geometry);
 		} else if (isCompressed) {
-			compressedGeometryFiles.set(basename(mesh.delayLoadingFile), createGeometryFile([geometry]));
+			const compressedBuffer = createGeometryFile([geometry]);
+			const hash = createHash("md5").update(compressedBuffer).digest("hex");
+			const filename = `${hash}.babylonbinarymeshdata`;
+
+			mesh.delayLoadingFile = join(options.sceneName, filename);
+			compressedGeometryFiles.set(filename, compressedBuffer);
 		}
 
 		if (meshes.length > 1) {
@@ -799,6 +823,21 @@ export async function createBabylonScene(options: ICreateBabylonSceneOptions) {
 			for (let i = 1, len = meshes.length; i < len; ++i) {
 				meshes[i]._binaryInfo = mesh._binaryInfo;
 				meshes[i].delayLoadingFile = mesh.delayLoadingFile;
+			}
+		}
+	}
+
+	// Build final merged geometry buffer and assign a content-hashed filename so every binary layout has an immutable URL.
+	let mergedGeometryBuffer: Buffer | null = null;
+	if (options.mergeGeometries && mergedGeometries.length > 0) {
+		mergedGeometryBuffer = createGeometryFile(mergedGeometries);
+
+		const hash = createHash("md5").update(mergedGeometryBuffer).digest("hex");
+		geometriesPath = join(options.sceneName, `${hash}.babylonbinarymeshdata`);
+
+		for (const { meshes } of geometryGroups) {
+			for (const mesh of meshes) {
+				mesh.delayLoadingFile = geometriesPath;
 			}
 		}
 	}
@@ -822,12 +861,12 @@ export async function createBabylonScene(options: ICreateBabylonSceneOptions) {
 	options.exportedAssets.push(sceneDestination);
 
 	// Write final geometry file
-	if (geometriesPath) {
+	if (geometriesPath && mergedGeometryBuffer) {
 		const geometriesFolder = join(options.publicDir, options.sceneName);
 		await fs.ensureDir(geometriesFolder);
 
 		const geometriesDestination = join(geometriesFolder, basename(geometriesPath));
-		await fs.writeFile(geometriesDestination, createGeometryFile(mergedGeometries));
+		await fs.writeFile(geometriesDestination, mergedGeometryBuffer);
 
 		options.exportedAssets.push(geometriesDestination);
 	}

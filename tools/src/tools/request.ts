@@ -33,6 +33,10 @@ export function loadFile<T extends "text" | "arraybuffer" | "blob">(
 		});
 
 		request.addEventListener("load", () => {
+			if (request.status >= 400) {
+				return reject(new Error(`Failed to load file at "${url}": ${request.status} ${request.statusText}`));
+			}
+
 			resolve(responseType === "text" ? request.responseText : request.response);
 		});
 
