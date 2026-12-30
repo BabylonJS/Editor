@@ -9,6 +9,7 @@ import {
 	getAddressMode,
 	getFilterModes,
 	getSerializedTextureUrl,
+	getTextureExtension,
 	isSerializedTextureInGammaSpace,
 	isSerializedTextureInSrgbBuffer,
 	loadTextureFromUrl,
@@ -132,7 +133,7 @@ export function getColorTextureRepack(data: any, shaderDecodesGamma: boolean): I
  * @param url defines the url of the texture.
  */
 export function canRepackTexture(url: string): boolean {
-	return !url.toLowerCase().endsWith(".ktx2");
+	return getTextureExtension(url) !== ".ktx2";
 }
 
 /**

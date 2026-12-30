@@ -107,6 +107,27 @@ export function getFilterModes(samplingMode: number | undefined): { magFilter: G
 }
 
 /**
+ * Returns the lowercase file extension (including the leading dot) of the given texture name or URL, ignoring any
+ * query string or fragment. Returns an empty string when there is no extension.
+ * @param name defines the texture name or URL.
+ */
+export function getTextureExtension(name: string): string {
+	const cleanName = name.split(/[?#]/)[0];
+	const lastDotIndex = cleanName.lastIndexOf(".");
+	const lastSlashIndex = Math.max(cleanName.lastIndexOf("/"), cleanName.lastIndexOf("\\"));
+
+	if (lastDotIndex === -1 || lastDotIndex <= lastSlashIndex) {
+		return "";
+	}
+
+	return cleanName.substring(lastDotIndex).toLowerCase();
+}
+
+function canUseKtx2ForSerializedTexture(data: any): boolean {
+	return Boolean(data && !data.isCube && !data.isRenderTarget && !data.is3D && !data.is2DArray && !data.isVideo && !data.mirrorPlane && !data.base64String && !data.customType);
+}
+
+/**
  * Returns the URL of the texture described by the given serialized data, according to the quality and to the
  * compressed textures configuration.
  * @param data defines the serialized data of the texture.
@@ -128,8 +149,8 @@ export function getSerializedTextureUrl(data: any, rootUrl: string, quality: Sce
 		name = getTextureUrlForQuality(data, quality) as string;
 	}
 
-	const extension = name.substring(name.lastIndexOf(".")).toLowerCase();
-	if (isUsingKtx2CompressedTextures() && options?.allowCompressed !== false && ktx2SupportedExtensions.includes(extension)) {
+	const extension = getTextureExtension(name);
+	if (isUsingKtx2CompressedTextures() && options?.allowCompressed !== false && canUseKtx2ForSerializedTexture(data) && ktx2SupportedExtensions.includes(extension)) {
 		name = _getKtx2TextureName(name);
 	}
 
@@ -216,7 +237,7 @@ export async function loadTextureFromUrl(scene: SceneContext, url: string, data:
 	const addressModeU = getAddressMode(data?.wrapU);
 	const addressModeV = getAddressMode(data?.wrapV);
 
-	if (url.toLowerCase().endsWith(".ktx2")) {
+	if (getTextureExtension(url) === ".ktx2") {
 		const texture = await loadKtx2Texture2D(engine, loadableUrl, srgb);
 
 		// KTX2 textures come with their default sampler.
