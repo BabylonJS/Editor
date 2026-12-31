@@ -48,28 +48,55 @@ export function forceCompileAllSceneMaterials(scene: Scene) {
  * This allows to get ids not modified after reloading the material to be git-compliant.
  */
 export function normalizeNodeMaterialUniqueIds(material: NodeMaterial, materialData: any) {
-	material.editorData = materialData.editorData;
-	material.attachedBlocks.forEach((block, index) => {
-		const oldUniqueId = block.uniqueId;
-		const newUniqueId = materialData.blocks[index].id;
+	if (!materialData?.blocks) {
+		return;
+	}
 
-		material.editorData?.locations?.forEach((location) => {
-			if (location.blockId === oldUniqueId) {
-				location.blockId = newUniqueId;
-			}
-		});
-
-		for (const key in material.editorData?.map ?? {}) {
-			if (!material.editorData?.map.hasOwnProperty(key)) {
+	const savedIdByCurrentUniqueId = new Map<number, number>();
+	if (material.editorData?.map) {
+		for (const key in material.editorData.map) {
+			if (!Object.prototype.hasOwnProperty.call(material.editorData.map, key)) {
 				continue;
 			}
 
-			const value = material.editorData.map[key];
-			if (value === oldUniqueId) {
-				material.editorData.map[key] = newUniqueId;
+			const savedId = Number(key);
+			const currentUniqueId = material.editorData.map[key];
+			if (!Number.isNaN(savedId) && typeof currentUniqueId === "number") {
+				savedIdByCurrentUniqueId.set(currentUniqueId, savedId);
 			}
 		}
+	}
 
-		block.uniqueId = newUniqueId;
+	const oldToNew = new Map<number, number>();
+	material.attachedBlocks.forEach((block, index) => {
+		const newUniqueId = savedIdByCurrentUniqueId.get(block.uniqueId) ?? materialData.blocks[index]?.id;
+		if (newUniqueId !== undefined) {
+			oldToNew.set(block.uniqueId, newUniqueId);
+			block.uniqueId = newUniqueId;
+		}
 	});
+
+	if (material.editorData) {
+		material.editorData.locations?.forEach((location: any) => {
+			const mappedId = oldToNew.get(location.blockId);
+			if (mappedId !== undefined) {
+				location.blockId = mappedId;
+			}
+		});
+
+		if (material.editorData.map) {
+			for (const key in material.editorData.map) {
+				if (!Object.prototype.hasOwnProperty.call(material.editorData.map, key)) {
+					continue;
+				}
+
+				const mappedId = oldToNew.get(material.editorData.map[key]);
+				if (mappedId !== undefined) {
+					material.editorData.map[key] = mappedId;
+				}
+			}
+		}
+	} else if (materialData.editorData) {
+		material.editorData = materialData.editorData;
+	}
 }

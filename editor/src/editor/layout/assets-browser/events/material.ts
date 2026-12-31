@@ -2,6 +2,7 @@ import { ipcRenderer } from "electron";
 
 import { NodeMaterial } from "babylonjs";
 
+import { cloneJSObject } from "../../../../tools/tools";
 import { isNodeMaterial } from "../../../../tools/guards/material";
 import { normalizeNodeMaterialUniqueIds } from "../../../../tools/material/material";
 
@@ -29,7 +30,7 @@ export function listenMaterialAssetsEvents(editor: Editor) {
  */
 export function reloadNodeMaterial(material: NodeMaterial, materialData: any): void {
 	material.clear();
-	material.parseSerializedObject(materialData, getProjectAssetsRootUrl() ?? undefined);
+	material.parseSerializedObject(cloneJSObject(materialData), getProjectAssetsRootUrl() ?? undefined);
 	material.build(false);
 
 	normalizeNodeMaterialUniqueIds(material, materialData);

@@ -56,6 +56,10 @@ export async function saveMergedDecals(editor: Editor, options: ISavedMergedDeca
 				const mergedMesh = (await Mesh.MergeMeshesAsync(array, false, true, undefined, false, undefined)) as Mesh;
 				mergedMesh.id = existingMergedDecal?.id ?? Tools.RandomId();
 				mergedMesh.uniqueId = existingMergedDecal?.uniqueId ?? UniqueNumber.Get();
+				if (mergedMesh.geometry) {
+					mergedMesh.geometry.id = existingMergedDecal?.geometryId ?? Tools.RandomId();
+					mergedMesh.geometry.uniqueId = existingMergedDecal?.geometryUniqueId ?? UniqueNumber.Get();
+				}
 				mergedMesh.material = array[0].material;
 				mergedMesh.isPickable = false;
 				mergedMesh.receiveShadows = true;

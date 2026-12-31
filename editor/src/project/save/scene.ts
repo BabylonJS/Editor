@@ -158,6 +158,8 @@ export async function saveScene(editor: Editor, projectPath: string, scenePath: 
 
 						data.meshes?.forEach((meshData) => {
 							meshData.type = "Mesh";
+							delete meshData.materialId;
+							delete meshData.materialUniqueId;
 						});
 
 						delete data.materials;
