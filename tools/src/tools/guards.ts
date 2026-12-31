@@ -30,6 +30,8 @@ import { GPUParticleSystem } from "@babylonjs/core/Particles/gpuParticleSystem";
 
 import { Sprite } from "@babylonjs/core/Sprites/sprite";
 
+import { Shamash } from "../rendering/shamash/shamash";
+
 import { SoundNode } from "./sound";
 import { SpriteManagerNode } from "./sprite";
 
@@ -209,11 +211,19 @@ export function isCascadedShadowGenerator(object: any): object is CascadedShadow
 }
 
 /**
- * Returns wether or not the given object is a ClusteredLightContainer.
+ * Returns wether or not the given object is a ClusteredLightContainer, including the one whose lights can generate shadows.
  * @param object defines the reference to the object to test its class name.
  */
 export function isClusteredLightContainer(object: any): object is ClusteredLightContainer {
-	return object.getClassName?.() === "ClusteredLightContainer";
+	return object.getClassName?.() === "ClusteredLightContainer" || isShamash(object);
+}
+
+/**
+ * Returns wether or not the given object is the ClusteredLightContainer whose lights can generate shadows.
+ * @param object defines the reference to the object to test its class name.
+ */
+export function isShamash(object: any): object is Shamash {
+	return object.getClassName?.() === "Shamash";
 }
 
 /**

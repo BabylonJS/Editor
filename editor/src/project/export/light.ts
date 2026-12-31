@@ -1,6 +1,6 @@
-import { ClusteredLightContainer } from "babylonjs";
+import { ShamashContainer } from "../../tools/light/shamash";
 
-export function configureClusteredLights(data: any, clusteredLightContainer: ClusteredLightContainer) {
+export function configureClusteredLights(data: any, clusteredLightContainer: ShamashContainer) {
 	clusteredLightContainer.lights.forEach((light) => {
 		if (!light.doNotSerialize) {
 			data.lights.push(light.serialize());
@@ -13,6 +13,7 @@ export function configureClusteredLights(data: any, clusteredLightContainer: Clu
 			verticalTiles: clusteredLightContainer.verticalTiles,
 			depthSlices: clusteredLightContainer.depthSlices,
 			maxRange: clusteredLightContainer.maxRange,
+			shadows: clusteredLightContainer.shadowsConfiguration,
 			lights: clusteredLightContainer.lights.map((light) => light.id),
 		};
 	}

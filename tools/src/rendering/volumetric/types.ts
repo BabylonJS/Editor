@@ -138,9 +138,9 @@ export interface IVolumetricLightConfiguration {
 	 */
 	color: number[];
 	/**
-	 * Defines wether or not the light shafts are shadowed by the shadow map of the light.
-	 * Requires the light to have a shadow generator. Lights that are part of a clustered light container
-	 * can't cast volumetric shadows as clustered lighting doesn't support shadows at all.
+	 * Defines wether or not the light shafts are stopped by the geometry: using the shadow map of the light, or the shadows it
+	 * generates in its clustered light container (@see Shamash). A light that has neither is occluded using the depth buffer of the
+	 * scene, if enabled in the configuration of the pipeline.
 	 */
 	castVolumetricShadows: boolean;
 	/**

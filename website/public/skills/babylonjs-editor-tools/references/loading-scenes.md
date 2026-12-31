@@ -30,7 +30,7 @@ Beyond appending the file, `loadScene`:
 - Waits until the scene is fully ready (textures, delayed-load items).
 - Preloads all assets linked to scripts (e.g. via `@visibleAsAsset`), looping until none remain — unless
   `skipAssetsPreload` is set.
-- Configures clustered lights, shadow map refresh/render-list predicates, mesh LOD quality, and
+- Configures clustered lights and their shadows, shadow map refresh/render-list predicates, mesh LOD quality, and
   distance/screen-coverage LOD switching.
 - Applies the saved rendering/post-processing configuration to the active camera.
 - Applies physics gravity from scene metadata and creates the physics bodies configured on meshes and

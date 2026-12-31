@@ -17,6 +17,8 @@ import {
 	_GetAudioEngine,
 } from "babylonjs";
 
+import { normalizeShamashConfiguration } from "babylonjs-editor-tools";
+
 import { Editor } from "../../editor/main";
 
 import { SoundNode } from "../../editor/nodes/sound";
@@ -428,6 +430,11 @@ export async function loadScene(editor: Editor, projectPath: string, scenePath: 
 		editor.layout.preview.clusteredLightContainer.verticalTiles = config.clusteredLight.verticalTiles;
 		editor.layout.preview.clusteredLightContainer.depthSlices = config.clusteredLight.depthSlices;
 		editor.layout.preview.clusteredLightContainer.maxRange = config.clusteredLight.maxRange;
+
+		// The shadows are configured by the scene that is edited, not by the ones it links.
+		if (!options?.asLink) {
+			Object.assign(editor.layout.preview.clusteredLightContainer.shadowsConfiguration, normalizeShamashConfiguration(config.clusteredLight.shadows));
+		}
 	}
 
 	if (!options?.asLink) {

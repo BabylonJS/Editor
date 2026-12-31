@@ -4,8 +4,10 @@ import { RenderTargetTexture } from "@babylonjs/core/Materials/Textures/renderTa
 
 import { SceneLoaderQualitySelector } from "../loading/loader";
 
+import { getShamashResolutionScale } from "../rendering/shamash/types";
+
 import { getPowerOfTwoUntil } from "./scalar";
-import { isGaussianSplattingMesh } from "./guards";
+import { isGaussianSplattingMesh, isShamash } from "./guards";
 
 declare module "@babylonjs/core/Lights/Shadows/shadowGenerator" {
 	export interface IShadowGenerator {
@@ -16,7 +18,7 @@ declare module "@babylonjs/core/Lights/Shadows/shadowGenerator" {
 export function configureShadowMapRenderListPredicate(scene: Scene) {
 	scene.lights.forEach((light) => {
 		const shadowMap = light.getShadowGenerator()?.getShadowMap();
-		if (!shadowMap) {
+		if (!shadowMap || isShamash(light)) {
 			return;
 		}
 
@@ -35,7 +37,7 @@ export async function configureShadowMapRefreshRate(scene: Scene) {
 	scene.executeWhenReady(() => {
 		scene.lights.forEach((light) => {
 			const shadowMap = light.getShadowGenerator()?.getShadowMap();
-			if (shadowMap) {
+			if (shadowMap && !isShamash(light)) {
 				shadowMap.refreshRate = light.metadata?.refreshRate ?? RenderTargetTexture.REFRESHRATE_RENDER_ONEVERYFRAME;
 			}
 		});
@@ -50,6 +52,11 @@ export async function configureShadowMapRefreshRate(scene: Scene) {
  */
 export function applyShadowsQuality(quality: SceneLoaderQualitySelector, scene: Scene) {
 	scene.lights.forEach((light) => {
+		if (isShamash(light)) {
+			light.shadowsResolutionScale = getShamashResolutionScale(quality);
+			return;
+		}
+
 		const shadowGenerator = light.getShadowGenerator();
 		const shadowMap = shadowGenerator?.getShadowMap();
 

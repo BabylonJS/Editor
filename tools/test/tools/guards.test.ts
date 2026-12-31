@@ -21,6 +21,7 @@ import {
 	isGPUParticleSystem,
 	isAnyParticleSystem,
 	isClusteredLightContainer,
+	isShamash,
 	isSprite,
 } from "../../src/tools/guards";
 
@@ -189,6 +190,15 @@ describe("tools/guards", () => {
 	describe("isClusteredLightContainer", () => {
 		test("should return a boolean indicated if the passed object is a clustered light container or not", () => {
 			expect(isClusteredLightContainer({ getClassName: () => "ClusteredLightContainer" })).toBeTruthy();
+			expect(isClusteredLightContainer({ getClassName: () => "Shamash" })).toBeTruthy();
+			expect(isClusteredLightContainer({ getClassName: () => "PointLight" })).toBeFalsy();
+		});
+	});
+
+	describe("isShamash", () => {
+		test("should return a boolean indicated if the passed object is a clustered light container whose lights can generate shadows or not", () => {
+			expect(isShamash({ getClassName: () => "Shamash" })).toBeTruthy();
+			expect(isShamash({ getClassName: () => "ClusteredLightContainer" })).toBeFalsy();
 		});
 	});
 

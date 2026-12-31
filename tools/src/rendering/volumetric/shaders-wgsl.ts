@@ -1,3 +1,5 @@
+import { shamashFunctionsWGSL } from "../shamash/shadow-functions";
+
 import { maxVolumetricShadowSlots } from "./types";
 
 /**
@@ -423,6 +425,14 @@ uniform volPassParams: vec4f;
 		var volCsmSampler: texture_2d_array<f32>;
 	#endif
 #endif
+
+#ifdef SHAMASH
+	var volShamashLights: texture_2d<f32>;
+	var volShamashAtlasSampler: sampler_comparison;
+	var volShamashAtlas: texture_depth_2d_array;
+	uniform volShamashInfo: vec4f;
+#endif
+${shamashFunctionsWGSL}
 
 // Values shared by every function of the pass, computed once per pixel. Every position the raymarching
 // manipulates is relative to the camera, which keeps the precision of the lights far from the origin.
@@ -956,16 +966,27 @@ ${globalSlotContributions.join("")}
 
 		let diffuse = uniforms.volLightDiffuse[index];
 
+		#ifdef SHAMASH
+			// Over 1, "falloff.z" carries the index of this light in its clustered light container. @see the GLSL version.
+			let shamashIndex = i32(falloff.z + 0.5) - 2;
+		#endif
+
 		#ifdef VOL_SCREEN_SHADOWS
 			// "falloff.z" carries whether this light asked to be occluded by the geometry.
-			let occluded = falloff.z > 0.5;
+			let occluded = falloff.z > 0.5 && falloff.z < 1.5;
 			let lightClip = volClipOrigin + uniforms.volViewProjection * vec4f(data.xyz, 0.0);
 			let lightDepth = dot(data.xyz, uniforms.volCameraForward);
 		#endif
 
 		${buildLocalLightIntegrationWGSL(
 			"f32(index)",
-			`#ifdef VOL_SCREEN_SHADOWS
+			`#ifdef SHAMASH
+					if (shamashIndex >= 0) {
+						let shadow = getShamashLight(volShamashLights, volShamashAtlas, volShamashAtlasSampler, uniforms.volShamashInfo.xyz, u32(shamashIndex), position - data.xyz, vec3f(0.0));
+						contribution *= mix(1.0, shadow, falloff.w);
+					}
+				#endif
+				#ifdef VOL_SCREEN_SHADOWS
 					if (occluded) {
 						contribution *= volScreenShadowToLight(t, lightClip, lightDepth, distanceToLight);
 					}

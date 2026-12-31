@@ -4,6 +4,7 @@ import { Editor } from "../../../../main";
 
 import { registerUndoRedo } from "../../../../../tools/undoredo";
 import { isClusteredLight } from "../../../../../tools/light/cluster";
+import { getShamashLightConfigurationProxy, isShamashAvailable } from "../../../../../tools/light/shamash";
 
 import { EditorInspectorSwitchField } from "../../fields/switch";
 
@@ -58,6 +59,15 @@ export function EditorLightClusterInspector(props: IEditorLightClusterInspectorP
 					props.editor.layout.inspector.forceUpdate();
 				}}
 			/>
+
+			{isShamashAvailable(props.light) && (
+				<EditorInspectorSwitchField
+					object={getShamashLightConfigurationProxy(props.light)}
+					property="generateShadows"
+					label="Generates Shadows"
+					onChange={() => props.editor.layout.inspector.forceUpdate()}
+				/>
+			)}
 		</>
 	);
 }

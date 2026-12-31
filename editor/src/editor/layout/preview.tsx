@@ -34,12 +34,11 @@ import {
 	Color4,
 	BoundingBox,
 	SelectionOutlineLayer,
-	ClusteredLightContainer,
 	Tools,
 	_GetAudioEngine,
 	GaussianSplattingCompoundMesh,
 } from "babylonjs";
-import { keepRenderingPipelinesOrdered } from "babylonjs-editor-tools";
+import { keepRenderingPipelinesOrdered, Shamash } from "babylonjs-editor-tools";
 
 import { SpinnerUIComponent } from "../../ui/spinner";
 
@@ -60,6 +59,7 @@ import { isNodeLocked } from "../../tools/node/metadata";
 import { registerUndoRedo } from "../../tools/undoredo";
 import { initializeHavok } from "../../tools/physics/init";
 import { initializeRecast } from "../../tools/recast/init";
+import { ShamashContainer } from "../../tools/light/shamash";
 import { isAnyParticleSystem } from "../../tools/guards/particles";
 import { saveSceneScreenshot } from "../../tools/scene/screenshot";
 import { onTextureAddedObservable } from "../../tools/observables";
@@ -197,9 +197,9 @@ export class EditorPreview extends Component<IEditorPreviewProps, IEditorPreview
 	 */
 	public selectionOutlineLayer!: SelectionOutlineLayer;
 	/**
-	 * Defines the reference to the clustered lighting container.
+	 * Defines the reference to the clustered lighting container, whose lights can generate shadows.
 	 */
-	public clusteredLightContainer!: ClusteredLightContainer;
+	public clusteredLightContainer!: ShamashContainer;
 
 	/**
 	 * Defines the reference to the gaussian splatting compound mesh used to support z ordering of gaussian splatting meshes in the scene.
@@ -584,7 +584,7 @@ export class EditorPreview extends Component<IEditorPreviewProps, IEditorPreview
 		this.selectionOutlineLayer = new SelectionOutlineLayer("selectionOutline", this.scene);
 		this.selectionOutlineLayer.outlineThickness = 4;
 
-		this.clusteredLightContainer = new ClusteredLightContainer("Clustered Light Container", [], this.scene);
+		this.clusteredLightContainer = new Shamash("Clustered Light Container", [], this.scene as any) as any;
 		this.clusteredLightContainer.id = Tools.RandomId();
 		this.clusteredLightContainer.uniqueId = UniqueNumber.Get();
 

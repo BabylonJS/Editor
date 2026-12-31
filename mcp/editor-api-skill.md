@@ -57,7 +57,7 @@ This applies to instanced meshes too (`mesh.createInstance(...)`).
 - `editor.layout.preview.scene` → the live **Babylon.js `Scene`**. Your main entry point: create/find meshes, materials, lights, cameras. Pass it to Babylon constructors / `MeshBuilder` so objects join the live scene.
 - `editor.layout.preview.engine` → the Babylon engine.
 - `editor.layout.preview.camera` → the editor camera.
-- `editor.layout.preview.clusteredLightContainer` → add non-shadow lights here for performance (`.addLight(light)`).
+- `editor.layout.preview.clusteredLightContainer` → add the point and spot lights here for performance (`.addLight(light)`). They cast shadows once `light.metadata = { ...light.metadata, shamash: { generateShadows: true } }`. The settings shared by all of them are in `.shadowsConfiguration`.
 - `editor.layout.preview.switchToCamera(camera)` → make a camera active (saves/restores its per-camera post-processes).
 
 ### Scene graph (left panel) — call after adding/removing nodes so they appear
@@ -92,7 +92,7 @@ For the full surface, the editor source under `/editor/src/editor` (`preview`, `
 - Add objects to `editor.layout.preview.scene`.
 - Set `id` + `uniqueId` on everything you create (see above).
 - Prefer `sourceMesh.createInstance(name)` for many copies (cheap) over cloning; set `instance.parent = sourceMesh.parent`.
-- Non-shadow lights → `editor.layout.preview.clusteredLightContainer.addLight(light)`.
+- Point and spot lights → `editor.layout.preview.clusteredLightContainer.addLight(light)`.
 - After building: `await editor.layout.graph.refresh()` and select a representative node.
 - Don't clear the scene or delete the user's existing content unless asked.
 

@@ -39,6 +39,11 @@ export * from "./rendering/volumetric/selector";
 export * from "./rendering/volumetric/depth";
 export * from "./rendering/volumetric/pipeline";
 
+export * from "./rendering/shamash/types";
+export * from "./rendering/shamash/casters";
+export * from "./rendering/shamash/shadows";
+export * from "./rendering/shamash/shamash";
+
 export * from "./decorators/scene";
 export * from "./decorators/gui";
 export * from "./decorators/sound";

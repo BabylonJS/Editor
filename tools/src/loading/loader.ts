@@ -3,7 +3,6 @@ import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { Constants } from "@babylonjs/core/Engines/constants";
 import { AppendSceneAsync } from "@babylonjs/core/Loading/sceneLoader";
 import { SceneLoaderFlags } from "@babylonjs/core/Loading/sceneLoaderFlags";
-import { ClusteredLightContainer } from "@babylonjs/core/Lights/Clustered/clusteredLightContainer";
 
 import { isMesh } from "../tools/guards";
 import { applyMeshesLODQuality, configureMeshDistanceOrScreenCoverage } from "../tools/mesh";
@@ -11,6 +10,7 @@ import { configureShadowMapRefreshRate, configureShadowMapRenderListPredicate } 
 
 import { IScript } from "../script";
 
+import { Shamash } from "../rendering/shamash/shamash";
 import { applyRenderingConfigurationForCamera, IApplyRenderingConfigurationOptions } from "../rendering/tools";
 
 import { configurePhysicsAggregate } from "./physics";
@@ -113,7 +113,7 @@ declare module "@babylonjs/core/scene" {
 const sceneConfigurationMap: Map<
 	Scene,
 	{
-		clusteredLightContainer?: ClusteredLightContainer;
+		clusteredLightContainer?: Shamash;
 	}
 > = new Map();
 
@@ -199,6 +199,9 @@ export async function loadScene(rootUrl: string, sceneFilename: string, scene: S
 	// Configure clustered lights
 	const clusteredLightContainer = configureLights(scene, configuration.clusteredLightContainer);
 	configuration.clusteredLightContainer = clusteredLightContainer;
+
+	// Before the materials are compiled for the clustered lights, so they are compiled only once.
+	await clusteredLightContainer.whenShadowsReadyAsync();
 
 	// Wait until scene is ready.
 	await waitForWaitingItems(scene, (progress) => {

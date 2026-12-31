@@ -93,7 +93,7 @@ Packaging is platform-bound: macOS builds must run on macOS, Windows builds on W
 `babylonjs-editor-tools` ships inside exported/packaged projects (it's what `templates/*/src/scripts.ts` import). Key areas:
 - `loading/` — scene/container/material/light/etc. loaders that reconstruct what the editor saved, including the IndexedDB-backed asset `database/`.
 - `decorators/` — `@nodeFromScene`, `@visibleInInspector`-style decorators (`scene.ts`, `gui.ts`, `inspector.ts`, `events.ts`, `particle-systems.ts`, `sound.ts`, `sprite.ts`) used in user scripts; `decorators/apply.ts` applies decorated metadata at runtime.
-- `rendering/` — post-process / rendering pipelines (SSR, SSAO, VLS, motion blur, TAA, default pipeline) shared between editor preview and exported game.
+- `rendering/` — post-process / rendering pipelines (SSR, SSAO, VLS, motion blur, TAA, default pipeline) shared between editor preview and exported game. `rendering/shamash/` is the clustered light container (`Shamash`, extends the one of Babylon.js) whose point and spot lights generate shadows; it edits the shader includes of Babylon.js (`light-shaders.ts`), so check it after updating Babylon.js.
 - `cinematic/` — the cinematic/sequencer system (parsing, generation, events like `apply-impulse`/`set-enabled`).
 - `script.ts` — defines `IScript` (`onStart`/`onUpdate`/`onStop`), the contract every attached user script implements.
 

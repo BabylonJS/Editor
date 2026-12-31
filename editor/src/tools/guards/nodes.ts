@@ -226,11 +226,12 @@ export function isLight(object: any): object is Light {
 }
 
 /**
- * Returns wether or not the given object is a ClusteredLightContainer.
+ * Returns wether or not the given object is a ClusteredLightContainer, including the one whose lights can generate shadows ("Shamash").
  * @param object defines the reference to the object to test its class name.
  */
 export function isClusteredLightContainer(object: any): object is ClusteredLightContainer {
-	return object.getClassName?.() === "ClusteredLightContainer";
+	const className = object.getClassName?.();
+	return className === "ClusteredLightContainer" || className === "Shamash";
 }
 
 /**

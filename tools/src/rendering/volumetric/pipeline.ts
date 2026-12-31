@@ -20,6 +20,8 @@ import { RenderTargetWrapper } from "@babylonjs/core/Engines/renderTargetWrapper
 
 import { isDirectionalLight, isSpotLight } from "../../tools/guards";
 
+import { shamashDefine, shamashFilterDefine } from "../shamash/shadow-functions";
+
 import {
 	IVolumetricLightingConfiguration,
 	IVolumetricSamplingSteps,
@@ -46,6 +48,7 @@ import {
 	getVolumetricLightRange,
 	getVolumetricLightWorldDirection,
 	getVolumetricLightWorldPosition,
+	getVolumetricShamashShadows,
 	selectVolumetricLights,
 } from "./selector";
 
@@ -148,6 +151,7 @@ const scatteringUniforms = [
 	"volCsmLightFalloff",
 	"volCsmInfo",
 	"volCsmMatrices",
+	"volShamashInfo",
 ];
 
 /**
@@ -176,7 +180,7 @@ interface IVolumetricPostProcessOptions {
 	autoClear?: boolean;
 }
 
-const scatteringSamplers = ["volCsmSampler"];
+const scatteringSamplers = ["volCsmSampler", "volShamashLights", "volShamashAtlas"];
 for (let i = 0; i < maxVolumetricShadowSlots; ++i) {
 	scatteringSamplers.push(`volShadowSampler${i}`);
 }
@@ -1069,6 +1073,12 @@ export class VolumetricLightingRenderingPipeline extends PostProcessRenderPipeli
 			}
 		}
 
+		// A single tap is enough: the samples of the march are spread along the view ray, their average is already smooth.
+		if (selection?.shamash) {
+			defines += `#define ${shamashDefine}\n`;
+			defines += `#define ${shamashFilterDefine} 0\n`;
+		}
+
 		return defines;
 	}
 
@@ -1365,7 +1375,11 @@ export class VolumetricLightingRenderingPipeline extends PostProcessRenderPipeli
 
 		++this._frameCount;
 
-		const shouldSelect = this._lightsDirty || !this._selection || this._frameCount % this._configuration.selectionRefreshRate === 0;
+		const shouldSelect =
+			this._lightsDirty ||
+			!this._selection ||
+			this._selection.shamash !== getVolumetricShamashShadows(this._scene) ||
+			this._frameCount % this._configuration.selectionRefreshRate === 0;
 		if (!shouldSelect) {
 			return;
 		}
@@ -1550,8 +1564,9 @@ export class VolumetricLightingRenderingPipeline extends PostProcessRenderPipeli
 
 		falloff[offset] = getVolumetricLightRange(light, config, this._configuration);
 
-		// Only read by the unshadowed tier, where it asks for the depth buffer occlusion. The shadowed tier
-		// overwrites it with the frustum edge falloff of its generator, and uses its shadow map instead.
+		// Only read by the unshadowed tier: 0 for no occlusion, 1 for the depth buffer occlusion, then the index of the
+		// light in its clustered light container plus 2 for the shadows it generates there. The shadowed tier overwrites
+		// it with the frustum edge falloff of its generator, and uses its shadow map instead.
 		falloff[offset + 2] = config.castVolumetricShadows ? 1 : 0;
 		falloff[offset + 3] = config.shadowDarkness;
 	}
@@ -1642,8 +1657,17 @@ export class VolumetricLightingRenderingPipeline extends PostProcessRenderPipeli
 
 		// Unshadowed lights.
 		for (let i = 0; i < unshadowedCount; ++i) {
-			this._writeLight(selection.unshadowed[i], i, this._lightData, this._lightDiffuse, this._lightDirection, this._lightFalloff);
+			const candidate = selection.unshadowed[i];
+			this._writeLight(candidate, i, this._lightData, this._lightDiffuse, this._lightDirection, this._lightFalloff);
+
+			// Asks for the shadows of the clustered light container rather than for the depth buffer occlusion.
+			const shamashIndex = candidate.isClustered && candidate.config.castVolumetricShadows ? (selection.shamash?.getLightIndex(candidate.light) ?? -1) : -1;
+			if (shamashIndex !== -1) {
+				this._lightFalloff[i * 4 + 2] = shamashIndex + 2;
+			}
 		}
+
+		selection.shamash?.bindToEffect(effect, { lights: "volShamashLights", atlas: "volShamashAtlas", info: "volShamashInfo" });
 
 		if (unshadowedCount) {
 			const count = unshadowedCount * 4;
