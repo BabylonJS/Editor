@@ -1,7 +1,9 @@
 import { ShaderStore } from "@babylonjs/core/Engines/shaderStore";
+import type { ThinEngine } from "@babylonjs/core/Engines/thinEngine";
+import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage";
 
-import { shamashDefine, shamashFunctions, shamashFunctionsWGSL, shamashVersionMark } from "./shadow-functions";
+import { shamashBoundedLoopsDefine, shamashDefine, shamashFunctions, shamashFunctionsWGSL, shamashLightDeclarationWGSL, shamashVersionMark } from "./shadow-functions";
 
 /**
  * Edits the source of an include of Babylon.js. Returns null in case it isn't the one that is expected.
@@ -54,6 +56,32 @@ result.sheen=vec3(0.0);
 `;
 
 /**
+ * Returns wether or not the loops over the lights must have a number of iterations that is known, which only matters for WebGL on Metal: the
+ * browsers write to the memory at each iteration of the loops whose end is not known, for the GPU not to be stuck by those that have none.
+ * Because of that the GPU also computes all that is hidden by something else, and the lights cost three to four times as much.
+ * @param engine defines the reference to the engine that compiles the shaders.
+ */
+export function needsShamashBoundedLoops(engine: AbstractEngine): boolean {
+	return !engine.isWebGPU && /Metal|^Apple GPU/.test((engine as ThinEngine).getGlInfo().renderer);
+}
+
+/**
+ * Writes the loops of the function of Babylon.js that computes the lights of the container with a number of iterations that is known, for the
+ * materials that ask for it. The same lights are computed, in the same order.
+ */
+function boundLoops(source: string): string | null {
+	const bound = (loop: string, bounded: string): IShaderEdit => ({ find: loop, replace: `\n#ifdef ${shamashBoundedLoopsDefine}\n${bounded}\n#else\n${loop}\n#endif\n` });
+
+	return edit(source, [
+		bound(
+			"for (int i=batchRange.x; i<=batchRange.y; i+=1) {",
+			"for (int shamashBatch=0; shamashBatch<1024; ++shamashBatch) {if (batchRange.x+shamashBatch>batchRange.y) {break;}"
+		),
+		bound("while (mask != 0u) {", "for (int shamashBit=0; shamashBit<CLUSTLIGHT_BATCH; ++shamashBit) {if (mask==0u) {break;}"),
+	]);
+}
+
+/**
  * Returns the function of Babylon.js that computes the lights of the container, with the shadows. The original one remains as it is, for
  * the lights that generate none.
  */
@@ -74,25 +102,71 @@ function getShadowedFunction(source: string, edits: readonly IShaderEdit[]): str
 }
 
 /**
- * Returns the code that computes what reaches the surface of a light, and that skips the light when nothing does. Only its position is
- * needed: all the rest is read after, for the lights that are not skipped. Those that are behind the surface are only seen through the
- * translucent materials.
+ * Defines how the code of the shaders is written in each language.
  */
-function getLookUp(isWGSL: boolean, normal: string): string {
-	const [vector, side, scalar] = isWGSL ? ["let", "var", "let"] : ["vec3", "vec3", "float"];
-	const index = `batchOffset+maskOffset+${isWGSL ? "trailing" : "position"}`;
-	const position = isWGSL ? `textureLoad(lightDataTexture,vec2u(0u,${index}),0)` : `texelFetch(lightDataTexture,ivec2(0,${index}),0)`;
-	const atlas = isWGSL ? "shadowTexture{X},shadowTexture{X}Sampler,light{X}.shadowsInfo.xyz" : "shamashAtlas,shamashInfo";
+interface IShaderDialect {
+	vector: string;
+	variable: string;
+	scalar: string;
+	/**
+	 * Defines the index of the light in what is stored of all of them.
+	 */
+	index: string;
+	/**
+	 * Returns the code that reads one of the five parts of what is stored of the light.
+	 */
+	read: (part: number) => string;
+	/**
+	 * Defines the beginning of the call to the function that reads the shadows.
+	 */
+	call: string;
+}
 
+// The texels of the texture of the lights are what costs the most here: they are read one by one, as the light is found not to be skipped.
+const glsl: IShaderDialect = {
+	vector: "vec3",
+	variable: "vec3",
+	scalar: "float",
+	index: "batchOffset+maskOffset+position",
+	read: (part) => `texelFetch(lightDataTexture,ivec2(${part},batchOffset+maskOffset+position),0)`,
+	call: "getShamashLight(lightDataTexture,shamashAtlas,shamashInfo,",
+};
+
+const wgsl: IShaderDialect = {
+	vector: "let",
+	variable: "var",
+	scalar: "let",
+	index: "batchOffset+maskOffset+trailing",
+	read: (part) => `light.${["vLightData", "vLightDiffuse", "vLightSpecular", "vLightDirection", "vLightFalloff"][part]}`,
+	call: "getShamashLight{X}(",
+};
+
+/**
+ * Returns the code that computes what reaches the surface of a light, and that skips the light when nothing does. Those that are behind the
+ * surface are only seen through the translucent materials. Nothing is given past the range of a light nor out of its cone, except by the
+ * physical falloff which never ends.
+ */
+function getLookUp({ vector, variable, scalar, index, read, call }: IShaderDialect, normal: string): string {
 	return `
-${vector} shamashWay=${position}.xyz-shamashPosition;
-${side} shamashSide=shamashFacing;
+${vector} shamashWay=${read(0)}.xyz-shamashPosition;
+${variable} shamashSide=shamashFacing;
 #ifdef SS_TRANSLUCENCY
 if (dot(shamashSide,shamashWay)<0.0) {shamashSide=-shamashSide;}
 #elif !defined(CLEARCOAT)
 if (dot(${normal},shamashWay)<=0.0) {continue;}
 #endif
-${scalar} shamashLight=getShamashLight(lightDataTexture,${atlas},${index},-shamashWay,shamashSide);
+#ifndef USEPHYSICALLIGHTFALLOFF
+if (dot(shamashWay,shamashWay)*${read(4)}.y>=1.0) {continue;}
+if (${read(3)}.w>=0.0) {
+${scalar} shamashAngle=-dot(${read(3)}.xyz,normalize(shamashWay));
+#ifdef USEGLTFLIGHTFALLOFF
+if (shamashAngle*${read(4)}.z+${read(4)}.w<=0.0) {continue;}
+#else
+if (max(shamashAngle,0.0)<${read(3)}.w) {continue;}
+#endif
+}
+#endif
+${scalar} shamashLight=${call}${index},-shamashWay,shamashSide);
 #ifndef CLEARCOAT
 if (shamashLight<=0.0) {continue;}
 #endif
@@ -105,13 +179,29 @@ const lightWGSL = "let light=getClusteredLight(lightDataTexture,batchOffset+mask
 const lightResult = "lightingInfo result;";
 const pbrRoughness = "preInfo.roughness=adjustRoughnessFromLightProperties(reflectivityOut.roughness,";
 
+/**
+ * Returns the code that reads a light and what reaches the surface of it, in WGSL.
+ */
+function getLightWGSL(normal: string): string {
+	return `
+#ifdef ${shamashDefine}{X}
+let light=getShamashLamp{X}(${wgsl.index});
+${getLookUp(wgsl, normal)}
+#else
+${lightWGSL}
+#endif
+`;
+}
+
 const patches: Record<string, ShaderPatch> = {
+	lightsFragmentFunctions: (source) => boundLoops(source),
+
 	clusteredLightingFunctions: (source, { lightsFragmentFunctions }) => {
 		// The node materials keep the text of the include that contains the original function from the time they are built. This one,
 		// which it includes, is read each time a material is compiled.
-		const shadowed = getShadowedFunction(lightsFragmentFunctions ?? "", [
+		const shadowed = getShadowedFunction(boundLoops(lightsFragmentFunctions ?? "") ?? "", [
 			{ find: lightResult, replace: `${lightResult}${resetResult}vec3 shamashFacing=getShamashFacing(shamashPosition,viewDirectionW);` },
-			{ find: light, replace: `${getLookUp(false, "vNormal")}${light}` },
+			{ find: light, replace: `${getLookUp(glsl, "vNormal")}${light}` },
 			{ find: "result.diffuse+=info.diffuse;", replace: "result.diffuse+=info.diffuse*shamashLight;" },
 			{ find: "result.specular+=info.specular;", replace: "result.specular+=info.specular*shamashLight;" },
 		]);
@@ -121,15 +211,16 @@ const patches: Record<string, ShaderPatch> = {
 
 	pbrClusteredLightingFunctions: (source) => {
 		const start = "float NdotV=absEps(dot(N,V));";
+		const bounded = boundLoops(source) ?? "";
 
-		const shadowed = getShadowedFunction(source, [
+		const shadowed = getShadowedFunction(bounded, [
 			{ find: start, replace: `${start}vec3 shamashFacing=getShamashFacing(shamashPosition,V);` },
 			{ find: lightResult, replace: `${lightResult}${resetPbrResult}` },
-			{ find: light, replace: `${getLookUp(false, "N")}${light}` },
+			{ find: light, replace: `${getLookUp(glsl, "N")}${light}` },
 			{ find: pbrRoughness, replace: `preInfo.attenuation*=shamashLight;${pbrRoughness}` },
 		]);
 
-		return shadowed ? edit(source, [{ find: "return result;}\n#endif", replace: `return result;}\n#ifdef ${shamashDefine}\n${shadowed}\n#endif\n#endif` }]) : null;
+		return shadowed ? edit(bounded, [{ find: "return result;}\n#endif", replace: `return result;}\n#ifdef ${shamashDefine}\n${shadowed}\n#endif\n#endif` }]) : null;
 	},
 
 	lightFragment: (source) => {
@@ -171,7 +262,7 @@ const patchesWGSL: Record<string, ShaderPatch> = {
 
 		return edit(source, [
 			{ find: start, replace: declaration },
-			{ find: lightWGSL, replace: `\n#ifdef ${shamashDefine}{X}${getLookUp(true, "N")}#endif\n${lightWGSL}` },
+			{ find: lightWGSL, replace: getLightWGSL("N") },
 			{ find: pbrRoughness, replace: `\n#ifdef ${shamashDefine}{X}\npreInfo.attenuation*=shamashLight;\n#endif\n${pbrRoughness}` },
 		]);
 	},
@@ -200,7 +291,7 @@ info.specular*=shamashLight;
 
 		return edit(source, [
 			{ find: start, replace: declaration },
-			{ find: lightWGSL, replace: `\n#ifdef ${shamashDefine}{X}${getLookUp(true, "vNormal")}#endif\n${lightWGSL}` },
+			{ find: lightWGSL, replace: getLightWGSL("vNormal") },
 			{ find: add, replace: `${shade}${add}` },
 		]);
 	},
@@ -213,7 +304,11 @@ info.specular*=shamashLight;
 
 	lightUboDeclaration: (source) => {
 		const textures = "var lightDataTexture{X}: texture_2d<f32>;var<storage,read> tileMaskBuffer{X}: array<u32>;";
-		const shadowed = `\n#ifdef ${shamashDefine}{X}\nvar shadowTexture{X}Sampler: sampler_comparison;var shadowTexture{X}: texture_depth_2d_array;\n#endif`;
+		const shadowed = `
+#ifdef ${shamashDefine}{X}
+var shadowTexture{X}Sampler: sampler_comparison;var shadowTexture{X}: texture_depth_2d_array;
+${shamashLightDeclarationWGSL}
+#endif`;
 		return edit(source, [{ find: textures, replace: `${textures}${shadowed}` }]);
 	},
 };
@@ -259,19 +354,28 @@ export function isPatchedByAnotherVersion({ clusteredLightingFunctions }: Record
 	return !!clusteredLightingFunctions?.includes(shamashDefine) && !clusteredLightingFunctions.includes(shamashVersionMark);
 }
 
-const installations: Partial<Record<ShaderLanguage, Promise<boolean>>> = {};
+/**
+ * Defines, for each language, what prevents the materials from reading the shadows. Empty if nothing does.
+ */
+const installations: Partial<Record<ShaderLanguage, Promise<string>>> = {};
 
 /**
  * Has the shaders of the materials able to read the shadows of the lights of the clustered light container. The shaders that are already
  * compiled are not modified. Calling this function multiple times for the same language has no effect.
  * @param shaderLanguage defines the language of the shaders.
+ * @param isSilent defines wether or not nothing is said in case the shadows are not available: nobody may need them.
  * @returns true in case the shadows are available.
  */
-export function installShamashLightShaders(shaderLanguage: ShaderLanguage): Promise<boolean> {
-	return (installations[shaderLanguage] ??= install(shaderLanguage));
+export async function installShamashLightShaders(shaderLanguage: ShaderLanguage, isSilent?: boolean): Promise<boolean> {
+	const problem = await (installations[shaderLanguage] ??= install(shaderLanguage));
+	if (problem && !isSilent) {
+		console.warn(`Shamash: the lights of the clustered light container can't generate shadows ${problem}`);
+	}
+
+	return !problem;
 }
 
-async function install(shaderLanguage: ShaderLanguage): Promise<boolean> {
+async function install(shaderLanguage: ShaderLanguage): Promise<string> {
 	// The includes are in the store only once something that uses them has been compiled.
 	if (shaderLanguage === ShaderLanguage.WGSL) {
 		await Promise.all([
@@ -294,16 +398,9 @@ async function install(shaderLanguage: ShaderLanguage): Promise<boolean> {
 
 	const includes = shaderLanguage === ShaderLanguage.WGSL ? ShaderStore.IncludesShadersStoreWGSL : ShaderStore.IncludesShadersStore;
 	if (isPatchedByAnotherVersion(includes)) {
-		console.warn(
-			"Shamash: the lights of the clustered light container can't generate shadows because another version of babylonjs-editor-tools is already in use. Make sure the project uses the same version as the editor."
-		);
-		return false;
+		return "because another version of babylonjs-editor-tools is already in use. Make sure the project uses the same version as the editor.";
 	}
 
 	const unexpected = patchLightIncludes(includes, shaderLanguage);
-	if (unexpected.length) {
-		console.warn(`Shamash: the lights of the clustered light container can't generate shadows with this version of Babylon.js (${unexpected.join(", ")}).`);
-	}
-
-	return unexpected.length === 0;
+	return unexpected.length ? `with this version of Babylon.js (${unexpected.join(", ")}).` : "";
 }

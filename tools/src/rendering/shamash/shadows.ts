@@ -70,9 +70,19 @@ const keptLightFactor = 1.3;
 const maxShadowLength = 12;
 
 /**
+ * Defines how much bigger the sphere of a deformed mesh is considered to be until it is brought up to date: it is the one of another pose.
+ */
+const roughSphereScale = 1.5;
+
+/**
  * Defines the number of frames to wait for the shaders and the textures of the meshes before drawing the ones that are ready.
  */
 const maxWaitFramesCount = 300;
+
+/**
+ * Defines the number of frames between two updates of the list of the meshes that cast shadows, which nothing draws.
+ */
+const listFramesCount = 16;
 
 /**
  * Defines the number of frames between two tries to give room to the lights that have none.
@@ -96,6 +106,15 @@ const hardwareFilterReach = 0.85;
  */
 interface IShamashLightState {
 	light: ShadowLight;
+	/**
+	 * Defines wether or not the light was found in the container, and generates shadows, in the current frame.
+	 */
+	isUsed: boolean;
+	/**
+	 * Defines the last values of its configuration, and what they mean once normalized.
+	 */
+	data: Partial<IShamashLightConfiguration> | null;
+	configuration: IShamashLightConfiguration | null;
 	/**
 	 * Defines the index, among the lights of the container, at which its shadows were last written. -1 if they never were.
 	 */
@@ -157,18 +176,25 @@ interface IShamashLightState {
 	 */
 	movingWorth: number;
 	wasMoving: boolean;
+	/**
+	 * Defines what moves and whose shadows are drawn: the casters and, for each of them, the index of its copy and the sides through which it
+	 * is seen.
+	 */
+	movers: IShamashCaster[];
+	moverCopies: number[];
+	moverSides: number[];
 
+	/**
+	 * Defines how much light it gives.
+	 */
+	strength: number;
 	distanceToCamera: number;
-}
 
-interface IShamashCopy {
-	caster: IShamashCaster;
-	copy: number;
-}
-
-interface IShamashMover extends IShamashCopy {
-	state: IShamashLightState;
-	sides: number;
+	/**
+	 * Defines the meshes that emit light and that are around the light, and the frame at which they were looked for.
+	 */
+	bulbs: IShamashCaster[];
+	bulbsFrame: number;
 }
 
 /**
@@ -191,6 +217,10 @@ export class ShamashShadows implements IShamashShadowsSource {
 	 */
 	public readonly casters: ShamashCasters;
 
+	/**
+	 * Defines wether or not the materials must not be compiled with the shadows anymore. Those that are read them as they were in the meantime.
+	 */
+	public areStopped: boolean = false;
 	/**
 	 * Defines the reference to the texture that contains the lights, followed by their shadows. Null until it has room for them.
 	 */
@@ -243,15 +273,37 @@ export class ShamashShadows implements IShamashShadowsSource {
 	private _shadowMap: RenderTargetTexture;
 	private _packer: ShamashLayerPacker = new ShamashLayerPacker();
 
-	private _states: Map<Light, IShamashLightState> = new Map();
+	private _states: IShamashLightState[] = [];
+	private _statesByLight: Map<Light, IShamashLightState> = new Map();
 	private _refusedLights: Set<Light> = new Set();
 	private _unavailableGroups: WeakSet<IShamashCasterGroup> = new WeakSet();
 
 	private _listedMeshes: AbstractMesh[] = [];
+	private _listFrame: number = -listFramesCount;
+
+	/**
+	 * Defines what doesn't move and is seen from the light being drawn, by its place among all that doesn't move, and how it is seen: how it is
+	 * seen through its tile for a light that has a single one, else the sides through which it is.
+	 */
+	private _foundCopies: number[] = [];
+	private _foundVisibilities: number[] = [];
+
+	/**
+	 * Defines the lights that can draw what moves: position, reach and strength of each, one after the other.
+	 */
+	private _movingLights: IShamashLightState[] = [];
+	private _movingLightsData: Float64Array = new Float64Array(0);
+	private _receivedLights: number[] = [];
+	private _receivedStrengths: number[] = [];
 
 	private _frame: number = 0;
 	private _lastSceneFrame: number = -1;
+	/**
+	 * Defines the number of times all that is needed to draw the shadows was asked for: once per frame, or each time it is waited for.
+	 */
+	private _readinessCheck: number = 0;
 	private _hasDrawn: boolean = false;
+	private _hasMovers: boolean = false;
 	private _roomMayExist: boolean = true;
 
 	private _memoryLimit: number;
@@ -283,8 +335,12 @@ export class ShamashShadows implements IShamashShadowsSource {
 		this.generator = new ShamashShadowGenerator(this);
 		this.casters = new ShamashCasters(
 			scene,
-			(x, y, z, radius) => this._states.forEach((state) => (state.stale |= getSides(state, x, y, z, radius))),
-			(x, y, z, radius) => Array.from(this._states.values()).some((state) => getSides(state, x, y, z, radius) !== 0)
+			(x, y, z, radius) => {
+				for (const state of this._states) {
+					state.stale |= getSides(state, x, y, z, radius);
+				}
+			},
+			(x, y, z, radius) => this._states.some((state) => getSides(state, x, y, z, radius) !== 0)
 		);
 
 		this._onContextRestoredObserver = this._engine.onContextRestoredObservable.add(() => this._atlas.release());
@@ -336,6 +392,7 @@ export class ShamashShadows implements IShamashShadowsSource {
 		for (let i = 0; i < maxWaitFramesCount && !this._scene.isDisposed; ++i) {
 			// What is loaded depends on where the lights are.
 			this._updateLights(this._scene.activeCamera);
+			++this._readinessCheck;
 
 			if (this.casters.checkAll() && this._areReady(this.casters.all)) {
 				break;
@@ -359,6 +416,7 @@ export class ShamashShadows implements IShamashShadowsSource {
 		if (sceneFrame !== this._lastSceneFrame) {
 			this._lastSceneFrame = sceneFrame;
 			++this._frame;
+			++this._readinessCheck;
 
 			this._applyConfiguration();
 			this._updateLights(camera);
@@ -377,7 +435,7 @@ export class ShamashShadows implements IShamashShadowsSource {
 			this._renderer.render(this._atlas.renderTarget);
 		}
 
-		this.statistics.lights = this._states.size;
+		this.statistics.lights = this._states.length;
 		this.statistics.refusedLights = this._refusedLights.size;
 		this.statistics.drawCalls = this._renderer.statistics.drawCalls;
 		this.statistics.memorySize = this._atlas.memorySize;
@@ -390,7 +448,7 @@ export class ShamashShadows implements IShamashShadowsSource {
 	 */
 	public writeLights(data: Float32Array, lights: readonly Light[]): void {
 		for (let i = 0, length = lights.length; i < length; ++i) {
-			const state = this._states.get(lights[i]);
+			const state = this._statesByLight.get(lights[i]);
 			const at = (this.firstRow + i) * 20;
 
 			if (!state?.isDrawn) {
@@ -425,7 +483,7 @@ export class ShamashShadows implements IShamashShadowsSource {
 	 * @param light defines the reference to the light.
 	 */
 	public hasLight(light: Light): boolean {
-		return this._states.has(light);
+		return this._statesByLight.has(light);
 	}
 
 	/**
@@ -434,7 +492,7 @@ export class ShamashShadows implements IShamashShadowsSource {
 	 * @param light defines the reference to the light.
 	 */
 	public getLightIndex(light: Light): number {
-		const state = this.lightsTexture ? this._states.get(light) : undefined;
+		const state = this.lightsTexture ? this._statesByLight.get(light) : undefined;
 		return state?.isDrawn ? state.index : -1;
 	}
 
@@ -464,7 +522,8 @@ export class ShamashShadows implements IShamashShadowsSource {
 		this._shadowMap.dispose();
 		this._atlas.dispose();
 
-		this._states.clear();
+		this._states = [];
+		this._statesByLight.clear();
 		this._refusedLights.clear();
 	}
 
@@ -509,26 +568,32 @@ export class ShamashShadows implements IShamashShadowsSource {
 	}
 
 	private _updateRenderList(): void {
+		const hadMeshes = this._listedMeshes.length > 0;
+		const hasMeshes = this.casters.meshesCount > 0;
+
+		// Meshes that come and go must not have the list made again each frame: only wether or not it is empty matters right now.
+		if (hadMeshes === hasMeshes && this._frame - this._listFrame < listFramesCount) {
+			return;
+		}
+
+		this._listFrame = this._frame;
+
 		const { meshes } = this.casters;
 		if (this._listedMeshes === meshes) {
 			return;
 		}
 
-		const hadMeshes = this._listedMeshes.length > 0;
 		this._listedMeshes = meshes;
 
 		// A copy: this list is often modified directly for the shadow maps of the other lights.
 		this._shadowMap.renderList = meshes.slice();
 
 		// The materials don't read the shadows of a light that has nothing to draw.
-		if (hadMeshes !== meshes.length > 0) {
+		if (hadMeshes !== hasMeshes) {
 			this.container._markMeshesAsLightDirty();
 		}
 	}
 
-	/**
-	 * The texture has just been created: it contains nothing. All is drawn at once, else the lights would cross the walls meanwhile.
-	 */
 	private _onAtlasCreated(): void {
 		this._setRenderTarget(this._atlas.renderTarget);
 		rebindMaterials(this._scene);
@@ -555,8 +620,8 @@ export class ShamashShadows implements IShamashShadowsSource {
 	 * Follows the lights: those that start or stop generating shadows, those that move and those that are modified.
 	 */
 	private _updateLights(camera: Camera | null): void {
-		const removed = new Set(this._states.keys());
-		const waiting: IShamashLightState[] = [];
+		let count = 0;
+		let areWaiting = false;
 
 		for (const light of this.container.lights) {
 			const data = light.metadata?.[shamashMetadataKey] as Partial<IShamashLightConfiguration> | undefined;
@@ -564,38 +629,53 @@ export class ShamashShadows implements IShamashShadowsSource {
 				continue;
 			}
 
-			removed.delete(light);
-
-			let state = this._states.get(light);
+			let state = this._statesByLight.get(light);
 			if (!state) {
 				state = createLightState(light as ShadowLight);
-				this._states.set(light, state);
+				this._states.push(state);
+				this._statesByLight.set(light, state);
 			}
 
-			this._updateLight(state, normalizeShamashLightConfiguration(data), camera);
+			state.isUsed = true;
+			this._updateLight(state, data, camera);
 
-			if (!state.tiles.length) {
-				waiting.push(state);
-			}
+			++count;
+			areWaiting ||= !state.tiles.length;
 		}
 
-		for (const light of removed) {
-			this._freeTiles(this._states.get(light)!);
-			this._states.delete(light);
-			this._refusedLights.delete(light);
+		const states = this._states;
+		if (states.length !== count) {
+			this._removeUnusedLights();
 		}
 
-		const states = Array.from(this._states.values());
-		this._atlas.needsHighPrecision = states.some((state) => this._needsHighPrecision(state));
+		let needsHighPrecision = false;
+		for (const state of this._states) {
+			state.isUsed = false;
+			needsHighPrecision ||= this._needsHighPrecision(state);
+		}
+		this._atlas.needsHighPrecision = needsHighPrecision;
+		this._renderer.isHighPrecision = needsHighPrecision;
 
 		if (this._atlas.exceeds(this._memoryLimit * 1024 * 1024)) {
 			this._refusedLights.clear();
-			states.forEach((state) => this._freeTiles(state));
-			this._giveTiles(states);
+			this._states.forEach((state) => this._freeTiles(state));
+			this._giveTiles(this._states.slice());
 			this._atlas.release();
-		} else if (waiting.length && (this._roomMayExist || this._frame % roomCheckFramesCount === 0)) {
-			this._giveTiles(waiting);
+		} else if (areWaiting && (this._roomMayExist || this._frame % roomCheckFramesCount === 0)) {
+			this._giveTiles(this._states.filter((state) => !state.tiles.length));
 		}
+	}
+
+	private _removeUnusedLights(): void {
+		this._states = this._states.filter((state) => {
+			if (!state.isUsed) {
+				this._freeTiles(state);
+				this._statesByLight.delete(state.light);
+				this._refusedLights.delete(state.light);
+			}
+
+			return state.isUsed;
+		});
 	}
 
 	private _needsHighPrecision({ light, size, near }: IShamashLightState): boolean {
@@ -604,9 +684,10 @@ export class ShamashShadows implements IShamashShadowsSource {
 		return size > maxLowPrecisionTileSize || range > near * maxLowPrecisionRange;
 	}
 
-	private _updateLight(state: IShamashLightState, lightConfiguration: IShamashLightConfiguration, camera: Camera | null): void {
+	private _updateLight(state: IShamashLightState, data: Partial<IShamashLightConfiguration>, camera: Camera | null): void {
 		const { light } = state;
 		const configuration = this._configuration;
+		const lightConfiguration = getLightConfiguration(state, data);
 
 		const isTransformed = light.computeTransformedInformation();
 		const { x, y, z } = isTransformed ? light.transformedPosition : light.position;
@@ -617,7 +698,7 @@ export class ShamashShadows implements IShamashShadowsSource {
 
 		// The direction of a light drawn all around it doesn't matter. The point lights have none.
 		const direction = isSingle ? (isTransformed ? light.transformedDirection : light.direction) : Vector3.ZeroReadOnly;
-		const length = Math.hypot(direction.x, direction.y, direction.z) || 1;
+		const length = Math.sqrt(direction.x * direction.x + direction.y * direction.y + direction.z * direction.z) || 1;
 		const directionX = direction.x / length;
 		const directionY = direction.y / length;
 		const directionZ = direction.z / length;
@@ -634,7 +715,7 @@ export class ShamashShadows implements IShamashShadowsSource {
 		const innerShare = getShamashInnerShare(size / 2, getShamashGuard(state.softness));
 
 		const eye = camera?.globalPosition ?? Vector3.ZeroReadOnly;
-		state.distanceToCamera = Math.hypot(x - eye.x, y - eye.y, z - eye.z);
+		state.distanceToCamera = Math.sqrt((x - eye.x) ** 2 + (y - eye.y) ** 2 + (z - eye.z) ** 2);
 
 		if (state.size !== size || state.isSingle !== isSingle) {
 			this._freeTiles(state);
@@ -723,7 +804,7 @@ export class ShamashShadows implements IShamashShadowsSource {
 	private _findFurthestLight(minDistance: number): IShamashLightState | null {
 		let furthest: IShamashLightState | null = null;
 
-		for (const state of this._states.values()) {
+		for (const state of this._states) {
 			if (state.tiles.length && state.distanceToCamera > (furthest?.distanceToCamera ?? minDistance)) {
 				furthest = state;
 			}
@@ -745,11 +826,11 @@ export class ShamashShadows implements IShamashShadowsSource {
 	 * @returns the number of tiles that are drawn.
 	 */
 	private _drawStillCasters(): number {
-		const stale = Array.from(this._states.values()).filter((state) => state.stale && state.tiles.length);
-		if (!stale.length) {
+		if (!this._states.some((state) => state.stale && state.tiles.length)) {
 			return 0;
 		}
 
+		const stale = this._states.filter((state) => state.stale && state.tiles.length);
 		stale.sort((a, b) => this._getUrgency(b) - this._getUrgency(a));
 
 		const budget = this._hasDrawn ? this._configuration.maxUpdatesPerFrame : Infinity;
@@ -761,28 +842,28 @@ export class ShamashShadows implements IShamashShadowsSource {
 				break;
 			}
 
-			const copies = this._findStillCopies(state);
-			if (!this._areReady(copies.map(({ caster }) => caster))) {
+			this._findStillCopies(state);
+			if (!this._areFoundCopiesReady()) {
 				if (++state.waitedFrames < maxWaitFramesCount) {
 					isComplete = false;
 					continue;
 				}
 
-				this._ignoreUnavailableGroups(copies);
+				this._ignoreUnavailableGroups();
 			}
 
 			// The shadows of a light that has moved would be torn if its tiles weren't drawn all together.
 			const isWhole = state.hasMoved || !state.isDrawn;
 
 			for (let side = 0; side < state.tiles.length; ++side) {
-				if (!(state.stale & (1 << side)) || (!isWhole && drawnTiles.size > 0 && drawnTiles.size >= budget)) {
+				const bit = 1 << side;
+				if (!(state.stale & bit) || (!isWhole && drawnTiles.size > 0 && drawnTiles.size >= budget)) {
 					continue;
 				}
 
-				const index = this._renderer.addTile(state.tiles[side], state.views[side]);
-				copies.forEach(({ caster, copy }) => this._renderer.addCaster(index, caster, copy));
+				this._addFoundCopies(state, side);
 
-				state.stale &= ~(1 << side);
+				state.stale &= ~bit;
 				drawnTiles.add(state.tiles[side]);
 			}
 
@@ -829,23 +910,73 @@ export class ShamashShadows implements IShamashShadowsSource {
 		});
 	}
 
-	private _findStillCopies(state: IShamashLightState): IShamashCopy[] {
-		const copies: IShamashCopy[] = [];
-		const lamps = this._getLamps();
+	/**
+	 * Finds what doesn't move and is seen from a light that must be drawn again.
+	 */
+	private _findStillCopies(state: IShamashLightState): void {
+		const { still } = this.casters;
 
-		for (const caster of this.casters.all) {
-			if (!caster.isStill || !caster.groups.length) {
-				continue;
-			}
+		const found = this._foundCopies;
+		const visibilities = this._foundVisibilities;
+		found.length = 0;
+		visibilities.length = 0;
 
-			for (let copy = 0; copy < caster.count; ++copy) {
-				if (isInReach(state, caster, copy) && !this._isBody(state, caster, copy, lamps)) {
-					copies.push({ caster, copy });
-				}
+		if (state.isSingle) {
+			still.findInView(state.views[0], found, visibilities);
+		} else {
+			still.findInCube(state, state.stale, found, visibilities);
+		}
+
+		// What is a part of the lamp itself doesn't hide its light.
+		const hasBulbs = this._getBulbs(state).length > 0;
+
+		let kept = 0;
+		for (let i = 0; i < found.length; ++i) {
+			const index = found[i];
+			if (!(hasBulbs ? this._isBody(state, still.casters[index], still.copies[index]) : isAround(state, still.spheres, index, this._lightBodyRadius))) {
+				found[kept] = index;
+				visibilities[kept] = visibilities[i];
+				++kept;
 			}
 		}
 
-		return copies;
+		found.length = kept;
+		visibilities.length = kept;
+	}
+
+	/**
+	 * Draws, in a tile of a light, what was found that is seen through it.
+	 */
+	private _addFoundCopies(state: IShamashLightState, side: number): void {
+		const { spheres, worlds, groups } = this.casters.still;
+
+		const view = state.views[side];
+		const tileIndex = this._renderer.addTile(state.tiles[side], view);
+
+		for (let i = 0, length = this._foundCopies.length; i < length; ++i) {
+			const index = this._foundCopies[i];
+
+			let visibility: ShamashVisibility = this._foundVisibilities[i];
+			if (!state.isSingle) {
+				const at = index * 4;
+				visibility = visibility & (1 << side) ? getShamashVisibility(view, spheres[at], spheres[at + 1], spheres[at + 2], spheres[at + 3]) : ShamashVisibility.Outside;
+			}
+
+			if (visibility !== ShamashVisibility.Outside) {
+				this._renderer.addTriangles(tileIndex, groups[index], visibility, spheres, worlds, index);
+			}
+		}
+	}
+
+	private _areFoundCopiesReady(): boolean {
+		const { groups } = this.casters.still;
+
+		let areReady = true;
+		for (const index of this._foundCopies) {
+			areReady = this._isGroupReady(groups[index]) && areReady;
+		}
+
+		return areReady;
 	}
 
 	/**
@@ -853,62 +984,83 @@ export class ShamashShadows implements IShamashShadowsSource {
 	 */
 	private _areReady(casters: readonly IShamashCaster[]): boolean {
 		let areReady = true;
-		for (const { groups } of casters) {
-			for (const group of groups) {
-				areReady = this._renderer.isReady(group) || this._unavailableGroups.has(group) ? areReady : false;
-			}
+		for (const caster of casters) {
+			areReady = this._isReady(caster) && areReady;
 		}
 
 		return areReady;
 	}
 
-	/**
-	 * What isn't ready after all this time (a texture that can't be loaded, etc.) is not waited for anymore.
-	 */
-	private _ignoreUnavailableGroups(copies: readonly IShamashCopy[]): void {
-		for (const { caster } of copies) {
-			for (const group of caster.groups) {
-				if (!this._renderer.isReady(group)) {
-					this._unavailableGroups.add(group);
-				}
-			}
+	private _isReady({ groups }: IShamashCaster): boolean {
+		let isReady = true;
+		for (const group of groups) {
+			isReady = this._isGroupReady(group) && isReady;
 		}
+
+		return isReady;
+	}
+
+	private _isGroupReady(group: IShamashCasterGroup): boolean {
+		if (group.readinessCheck !== this._readinessCheck && (group.readyFor !== this._renderer.directFormat || group.deformedMesh)) {
+			group.readinessCheck = this._readinessCheck;
+			group.isReady = this._renderer.isReady(group) || this._unavailableGroups.has(group);
+		}
+
+		return group.isReady;
 	}
 
 	/**
-	 * Returns the meshes that emit light, by the place of their origin.
+	 * What isn't ready after all this time (a texture that can't be loaded, etc.) is not waited for anymore.
 	 */
-	private _getLamps(): Map<number, IShamashCaster[]> {
-		const lamps: Map<number, IShamashCaster[]> = new Map();
+	private _ignoreUnavailableGroups(): void {
+		const { groups } = this.casters.still;
 
-		if (this._lightBodyRadius > 0) {
-			for (const caster of this.casters.glowing) {
-				if (caster.count > 0) {
-					const key = getPlaceKey(caster);
-					lamps.set(key, [...(lamps.get(key) ?? []), caster]);
-				}
+		for (const index of this._foundCopies) {
+			if (!this._renderer.isReady(groups[index])) {
+				this._unavailableGroups.add(groups[index]);
 			}
 		}
-
-		return lamps;
 	}
 
 	/**
 	 * Returns wether or not a mesh is a part of a lamp: the light is inside its bulb, or against it, and would be hidden by it. When the
 	 * bulb emits light, the small meshes that share its origin are the other parts of the same lamp.
 	 */
-	private _isBody(state: IShamashLightState, caster: IShamashCaster, copy: number, lamps: Map<number, IShamashCaster[]>): boolean {
+	private _isBody(state: IShamashLightState, caster: IShamashCaster, copy: number): boolean {
 		const bodyRadius = this._lightBodyRadius;
 		if (caster.spheres[copy * 4 + 3] > bodyRadius * 2) {
 			return false;
 		}
 
-		if (isAround(state, caster, copy, bodyRadius)) {
+		if (isAround(state, caster.spheres, copy, bodyRadius)) {
 			return true;
 		}
 
-		const bulbs = lamps.size ? lamps.get(getPlaceKey(caster)) : undefined;
-		return bulbs?.some((bulb) => bulb !== caster && isAround(state, bulb, 0, bodyRadius)) ?? false;
+		for (const bulb of this._getBulbs(state)) {
+			if (bulb !== caster && isAtSamePlace(bulb, caster)) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Returns the meshes that emit light and that are around a light. Most of the lights have one at most.
+	 */
+	private _getBulbs(state: IShamashLightState): readonly IShamashCaster[] {
+		if (state.bulbsFrame !== this._frame) {
+			state.bulbsFrame = this._frame;
+			state.bulbs.length = 0;
+
+			for (const caster of this.casters.glowing) {
+				if (caster.count > 0 && isAround(state, caster.spheres, 0, this._lightBodyRadius)) {
+					state.bulbs.push(caster);
+				}
+			}
+		}
+
+		return state.bulbs;
 	}
 
 	/**
@@ -916,109 +1068,176 @@ export class ShamashShadows implements IShamashShadowsSource {
 	 * @returns the number of tiles that are drawn.
 	 */
 	private _drawMovingCasters(camera: Camera): number {
-		const movers = this._findMovers(camera);
-		const states: IShamashLightState[] = [];
+		// Nothing moves most of the time.
+		const hadMovers = this._hasMovers;
+		this._hasMovers = this._configuration.movingShadows && this.casters.moving.length > 0;
+		if (!this._hasMovers && !hadMovers) {
+			return 0;
+		}
 
-		this._states.forEach((state) => {
+		this._findMovers(camera);
+
+		const states: IShamashLightState[] = [];
+		for (const state of this._states) {
 			state.wasMoving = state.movingWorth > 0;
 			state.movingTiles.fill(-1);
 			state.movingSize = state.size;
 
-			if (state.movingWorth > 0) {
+			if (state.wasMoving) {
 				states.push(state);
 			}
-		});
+		}
 
 		if (!states.length) {
 			return 0;
 		}
 
-		const tiles = this._placeMovingTiles(states);
+		const tilesCount = this._placeMovingTiles(states);
 		this._renderer.clearLayer(0);
 
-		for (const { caster, copy, state, sides } of movers) {
-			tiles.get(state)?.forEach((index, side) => {
-				if (index !== -1 && sides & (1 << side)) {
-					this._renderer.addCaster(index, caster, copy);
-				}
-			});
-		}
-
-		return Array.from(tiles.values()).reduce((count, indices) => count + indices.filter((index) => index !== -1).length, 0);
+		return tilesCount;
 	}
 
-	private _findMovers(camera: Camera): IShamashMover[] {
-		const movers: IShamashMover[] = [];
-		const lights: { state: IShamashLightState; strength: number }[] = [];
+	private _findMovers(camera: Camera): void {
+		const lights = this._movingLights;
+		lights.length = 0;
 
-		this._states.forEach((state) => {
+		for (const state of this._states) {
 			state.movingWorth = 0;
 			state.movingSides = 0;
+			state.movers.length = 0;
+			state.moverCopies.length = 0;
+			state.moverSides.length = 0;
 
-			const strength = getLightStrength(state.light);
-			if (state.isDrawn && strength > 0) {
-				lights.push({ state, strength });
+			state.strength = state.isDrawn ? getLightStrength(state.light) : 0;
+			if (state.strength > 0) {
+				lights.push(state);
 			}
-		});
-
-		if (!this._configuration.movingShadows || !this.casters.moving.length || !lights.length) {
-			return movers;
 		}
 
-		const lamps = this._getLamps();
+		if (!this._hasMovers || !lights.length) {
+			return;
+		}
+
+		if (this._movingLightsData.length < lights.length * 5) {
+			this._movingLightsData = new Float64Array(lights.length * 10);
+		}
+
+		lights.forEach(({ x, y, z, reach, strength }, index) => {
+			this._movingLightsData[index * 5] = x;
+			this._movingLightsData[index * 5 + 1] = y;
+			this._movingLightsData[index * 5 + 2] = z;
+			this._movingLightsData[index * 5 + 3] = reach;
+			this._movingLightsData[index * 5 + 4] = strength;
+		});
+
 		const eye = camera.globalPosition;
 		const maxDistance = this._configuration.movingShadowsDistance || Infinity;
 
 		for (const caster of this.casters.moving) {
 			// Asked for here, and drawn as soon as it is ready.
-			this._areReady([caster]);
+			this._isReady(caster);
 
 			for (let copy = 0; copy < caster.count; ++copy) {
-				const x = caster.spheres[copy * 4];
-				const y = caster.spheres[copy * 4 + 1];
-				const z = caster.spheres[copy * 4 + 2];
-				const radius = caster.spheres[copy * 4 + 3];
-
-				const distance = Math.hypot(x - eye.x, y - eye.y, z - eye.z);
-				if (distance - radius > maxDistance) {
-					continue;
-				}
-
-				const found: { state: IShamashLightState; received: number }[] = [];
-				let total = 0;
-
-				for (const { state, strength } of lights) {
-					if (isInReach(state, caster, copy)) {
-						const received = strength / ((x - state.x) ** 2 + (y - state.y) ** 2 + (z - state.z) ** 2 + radius * radius + 1);
-						found.push({ state, received });
-						total += received;
-					}
-				}
-
-				found.sort((a, b) => b.received - a.received);
-
-				for (let i = 0; i < found.length; ++i) {
-					const { state, received } = found[i];
-					const share = received / total;
-
-					if (i >= mainLightsCount && share < minLightShare) {
-						break;
-					}
-
-					const sides = getSides(state, x, y, z, radius);
-					if (!sides || this._isBody(state, caster, copy, lamps) || !this._isShadowInView(state, x, y, z, radius)) {
+				if (caster.isDeformed) {
+					if (!this._isMoverSeen(caster, copy, eye, maxDistance)) {
 						continue;
 					}
 
-					state.movingSides |= sides;
-					state.movingWorth += (share * (state.wasMoving ? keptLightFactor : 1)) / (1 + distance / 500);
-
-					movers.push({ caster, copy, state, sides });
+					this.casters.refine(caster);
 				}
+
+				this._findMoverLights(caster, copy, eye, maxDistance);
 			}
 		}
+	}
 
-		return movers;
+	/**
+	 * Returns wether or not a shadow of a deformed mesh may be seen. Its sphere isn't up to date: bringing it so is what must be avoided.
+	 */
+	private _isMoverSeen({ spheres }: IShamashCaster, copy: number, eye: Vector3, maxDistance: number): boolean {
+		const x = spheres[copy * 4];
+		const y = spheres[copy * 4 + 1];
+		const z = spheres[copy * 4 + 2];
+		const radius = spheres[copy * 4 + 3] * roughSphereScale;
+
+		const maxReach = maxDistance + radius;
+		if ((x - eye.x) ** 2 + (y - eye.y) ** 2 + (z - eye.z) ** 2 > maxReach * maxReach) {
+			return false;
+		}
+
+		return this._movingLights.some((state) => {
+			const reach = state.reach + radius;
+			return (x - state.x) ** 2 + (y - state.y) ** 2 + (z - state.z) ** 2 < reach * reach && this._isShadowInView(state, x, y, z, radius);
+		});
+	}
+
+	/**
+	 * Finds the lights whose shadow of a mesh that moves must be drawn: those that light it the most, if this shadow can be seen.
+	 */
+	private _findMoverLights(caster: IShamashCaster, copy: number, eye: Vector3, maxDistance: number): void {
+		const x = caster.spheres[copy * 4];
+		const y = caster.spheres[copy * 4 + 1];
+		const z = caster.spheres[copy * 4 + 2];
+		const radius = caster.spheres[copy * 4 + 3];
+
+		const distance = Math.sqrt((x - eye.x) ** 2 + (y - eye.y) ** 2 + (z - eye.z) ** 2);
+		if (distance - radius > maxDistance) {
+			return;
+		}
+
+		const data = this._movingLightsData;
+		const received = this._receivedLights;
+		const strengths = this._receivedStrengths;
+
+		let count = 0;
+		let total = 0;
+
+		for (let i = 0, at = 0, length = this._movingLights.length; i < length; ++i, at += 5) {
+			const wayX = x - data[at];
+			const wayY = y - data[at + 1];
+			const wayZ = z - data[at + 2];
+			const reach = data[at + 3] + radius;
+
+			const squaredDistance = wayX * wayX + wayY * wayY + wayZ * wayZ;
+			if (squaredDistance >= reach * reach) {
+				continue;
+			}
+
+			const strength = data[at + 4] / (squaredDistance + radius * radius + 1);
+			total += strength;
+
+			// From the strongest to the weakest.
+			let place = count++;
+			for (; place > 0 && strengths[place - 1] < strength; --place) {
+				strengths[place] = strengths[place - 1];
+				received[place] = received[place - 1];
+			}
+
+			strengths[place] = strength;
+			received[place] = i;
+		}
+
+		for (let i = 0; i < count; ++i) {
+			const share = strengths[i] / total;
+			if (i >= mainLightsCount && share < minLightShare) {
+				break;
+			}
+
+			const state = this._movingLights[received[i]];
+
+			const sides = getSides(state, x, y, z, radius);
+			if (!sides || this._isBody(state, caster, copy) || !this._isShadowInView(state, x, y, z, radius)) {
+				continue;
+			}
+
+			state.movingSides |= sides;
+			state.movingWorth += (share * (state.wasMoving ? keptLightFactor : 1)) / (1 + distance / 500);
+
+			state.movers.push(caster);
+			state.moverCopies.push(copy);
+			state.moverSides.push(sides);
+		}
 	}
 
 	/**
@@ -1029,7 +1248,7 @@ export class ShamashShadows implements IShamashShadowsSource {
 		const wayY = y - state.y;
 		const wayZ = z - state.z;
 
-		const distance = Math.max(1e-3, Math.hypot(wayX, wayY, wayZ));
+		const distance = Math.max(1e-3, Math.sqrt(wayX * wayX + wayY * wayY + wayZ * wayZ));
 		const length = Math.max(0, Math.min(state.reach - distance, radius * maxShadowLength));
 
 		// The sphere that surrounds what casts the shadow and the shadow itself, which widens with the distance.
@@ -1039,15 +1258,21 @@ export class ShamashShadows implements IShamashShadowsSource {
 		const middleZ = z + wayZ * middle;
 		const around = length / 2 + radius * Math.min(3, 1 + length / distance);
 
-		return !this._scene.frustumPlanes.some(({ normal, d }) => normal.x * middleX + normal.y * middleY + normal.z * middleZ + d < -around);
+		for (const { normal, d } of this._scene.frustumPlanes) {
+			if (normal.x * middleX + normal.y * middleY + normal.z * middleZ + d < -around) {
+				return false;
+			}
+		}
+
+		return true;
 	}
 
 	/**
 	 * Shares the layer that is drawn each frame between the lights that see something that moves. When there isn't enough room, those whose
 	 * shadows are the least seen are drawn twice as small, then not at all.
-	 * @returns the indices of the tiles of each light, -1 for the sides that are not drawn.
+	 * @returns the number of tiles that are drawn.
 	 */
-	private _placeMovingTiles(states: IShamashLightState[]): Map<IShamashLightState, number[]> {
+	private _placeMovingTiles(states: IShamashLightState[]): number {
 		states.sort((a, b) => b.movingWorth - a.movingWorth);
 
 		const getArea = (state: IShamashLightState) => countBits(state.movingSides) * state.movingSize ** 2;
@@ -1064,37 +1289,43 @@ export class ShamashShadows implements IShamashShadowsSource {
 			excess -= getArea(states.pop()!);
 		}
 
-		const placed: Map<IShamashLightState, number[]> = new Map();
-
 		this._packer.reset();
 		states.sort((a, b) => b.movingSize - a.movingSize);
 
+		let tilesCount = 0;
 		for (const state of states) {
 			const size = state.movingSize;
 
-			placed.set(
-				state,
-				state.views.map((view, side) => {
-					const place = state.movingSides & (1 << side) ? this._packer.add(size) : null;
-					if (!place) {
-						return -1;
+			for (let side = 0; side < state.views.length; ++side) {
+				const bit = 1 << side;
+				const place = state.movingSides & bit ? this._packer.add(size) : null;
+				if (!place) {
+					continue;
+				}
+
+				// All of them are in the first layer: the size is given in its place.
+				state.movingTiles[side] = packShamashTile(place.x, place.y, Math.log2(size / shamashTileUnit));
+				++tilesCount;
+
+				const index = this._renderer.addTile({ ...place, layer: 0, size }, state.views[side]);
+				for (let i = 0; i < state.movers.length; ++i) {
+					if (state.moverSides[i] & bit) {
+						this._renderer.addCaster(index, state.movers[i], state.moverCopies[i]);
 					}
-
-					// All of them are in the first layer: the size is given in its place.
-					state.movingTiles[side] = packShamashTile(place.x, place.y, Math.log2(size / shamashTileUnit));
-
-					return this._renderer.addTile({ ...place, layer: 0, size }, view);
-				})
-			);
+				}
+			}
 		}
 
-		return placed;
+		return tilesCount;
 	}
 }
 
 function createLightState(light: ShadowLight): IShamashLightState {
 	return {
 		light,
+		isUsed: true,
+		data: null,
+		configuration: null,
 		index: -1,
 		isSingle: false,
 		size: 0,
@@ -1122,8 +1353,35 @@ function createLightState(light: ShadowLight): IShamashLightState {
 		movingSides: 0,
 		movingWorth: 0,
 		wasMoving: false,
+		movers: [],
+		moverCopies: [],
+		moverSides: [],
+		strength: 0,
 		distanceToCamera: 0,
+		bulbs: [],
+		bulbsFrame: -1,
 	};
+}
+
+/**
+ * Returns the configuration of a light. Read again only once something in it has changed.
+ */
+function getLightConfiguration(state: IShamashLightState, data: Partial<IShamashLightConfiguration>): IShamashLightConfiguration {
+	const { data: last } = state;
+
+	if (
+		!last ||
+		last.resolution !== data.resolution ||
+		last.softness !== data.softness ||
+		last.darkness !== data.darkness ||
+		last.nearDistance !== data.nearDistance ||
+		last.generateShadows !== data.generateShadows
+	) {
+		state.data = { ...data };
+		state.configuration = normalizeShamashLightConfiguration(data);
+	}
+
+	return state.configuration!;
 }
 
 function getAllSides(state: IShamashLightState): number {
@@ -1147,40 +1405,31 @@ function getSides(state: IShamashLightState, x: number, y: number, z: number, ra
 		return getShamashVisibility(state.views[0], x, y, z, radius) === ShamashVisibility.Outside ? 0 : 1;
 	}
 
-	return findShamashCubeSides(wayX, wayY, wayZ, radius);
-}
-
-function isInReach(state: IShamashLightState, { spheres }: IShamashCaster, copy: number): boolean {
-	const x = spheres[copy * 4] - state.x;
-	const y = spheres[copy * 4 + 1] - state.y;
-	const z = spheres[copy * 4 + 2] - state.z;
-	const reach = state.reach + spheres[copy * 4 + 3];
-
-	return x * x + y * y + z * z < reach * reach;
+	return findShamashCubeSides(wayX, wayY, wayZ, radius, state.innerShare);
 }
 
 /**
  * Returns wether or not a light is inside a small mesh, or against it.
  */
-function isAround(state: IShamashLightState, { spheres }: IShamashCaster, copy: number, bodyRadius: number): boolean {
-	const radius = spheres[copy * 4 + 3];
+function isAround(state: IShamashLightState, spheres: Float32Array, index: number, bodyRadius: number): boolean {
+	const radius = spheres[index * 4 + 3];
 	if (radius >= bodyRadius) {
 		return false;
 	}
 
-	const x = spheres[copy * 4] - state.x;
-	const y = spheres[copy * 4 + 1] - state.y;
-	const z = spheres[copy * 4 + 2] - state.z;
+	const x = spheres[index * 4] - state.x;
+	const y = spheres[index * 4 + 1] - state.y;
+	const z = spheres[index * 4 + 2] - state.z;
 	const reach = radius + bodyRadius / 4;
 
 	return x * x + y * y + z * z < reach * reach;
 }
 
 /**
- * Returns a number that is the same for the meshes whose origins are at the same place.
+ * Returns wether or not the origins of two meshes are at the same place, to within a tenth of a unit.
  */
-function getPlaceKey({ worlds }: IShamashCaster): number {
-	return (Math.imul(Math.round(worlds[3] * 10), 73856093) ^ Math.imul(Math.round(worlds[7] * 10), 19349663) ^ Math.imul(Math.round(worlds[11] * 10), 83492791)) | 0;
+function isAtSamePlace({ worlds: a }: IShamashCaster, { worlds: b }: IShamashCaster): boolean {
+	return Math.round(a[3] * 10) === Math.round(b[3] * 10) && Math.round(a[7] * 10) === Math.round(b[7] * 10) && Math.round(a[11] * 10) === Math.round(b[11] * 10);
 }
 
 function packTile({ x, y, layer }: IShamashTile): number {

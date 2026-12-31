@@ -90,15 +90,19 @@ describe("rendering/shamash/views", () => {
 	});
 
 	describe("findShamashCubeSides", () => {
-		test("should never forget a side through which a part of the sphere is seen", () => {
+		test.each([
+			[64, 2],
+			[512, 2],
+			[64, 9],
+		])("should never forget a side through which a part of the sphere is seen, for a tile of %i texels with %i of them around", (size, guard) => {
 			const random = createRandom(1);
-			const innerShare = getShamashInnerShare(64, 2);
+			const innerShare = getShamashInnerShare(size, guard);
 			const views = shamashCubeSides.map((_, side) => getShamashCubeView({ x: 0, y: 0, z: 0, innerShare, near: 0.001, reach: 1e6 }, side));
 
 			for (let i = 0; i < 400; ++i) {
 				const radius = 5 + random() * 200;
 				const [x, y, z] = getPointInSphere(random, 600);
-				const sides = findShamashCubeSides(x, y, z, radius);
+				const sides = findShamashCubeSides(x, y, z, radius, innerShare);
 
 				for (let j = 0; j < 40; ++j) {
 					const [offX, offY, offZ] = getPointInSphere(random, radius);
@@ -112,11 +116,11 @@ describe("rendering/shamash/views", () => {
 		});
 
 		test("should not return the sides that are far from the sphere", () => {
-			expect(findShamashCubeSides(500, 0, 0, 10)).toBe(0b000001);
-			expect(findShamashCubeSides(-500, 0, 0, 10)).toBe(0b000010);
-			expect(findShamashCubeSides(0, 500, 0, 10)).toBe(0b000100);
-			expect(findShamashCubeSides(0, 0, -500, 10)).toBe(0b100000);
-			expect(findShamashCubeSides(0, 0, 0, 10)).toBe(0b111111);
+			expect(findShamashCubeSides(500, 0, 0, 10, 0.95)).toBe(0b000001);
+			expect(findShamashCubeSides(-500, 0, 0, 10, 0.95)).toBe(0b000010);
+			expect(findShamashCubeSides(0, 500, 0, 10, 0.95)).toBe(0b000100);
+			expect(findShamashCubeSides(0, 0, -500, 10, 0.95)).toBe(0b100000);
+			expect(findShamashCubeSides(0, 0, 0, 10, 0.95)).toBe(0b111111);
 		});
 	});
 

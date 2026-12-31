@@ -1,6 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 
 import { ShaderStore } from "@babylonjs/core/Engines/shaderStore";
+import { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage";
 
 import "@babylonjs/core/Shaders/ShadersInclude/lightFragment";
@@ -16,8 +17,8 @@ import "@babylonjs/core/ShadersWGSL/ShadersInclude/clusteredLightingCompute";
 import "@babylonjs/core/ShadersWGSL/ShadersInclude/clusteredLightingFunctions";
 import "@babylonjs/core/ShadersWGSL/ShadersInclude/pbrClusteredLightingFunctions";
 
-import { isPatchedByAnotherVersion, patchLightIncludes } from "../../../src/rendering/shamash/light-shaders";
-import { shamashDefine, shamashVersionMark } from "../../../src/rendering/shamash/shadow-functions";
+import { isPatchedByAnotherVersion, needsShamashBoundedLoops, patchLightIncludes } from "../../../src/rendering/shamash/light-shaders";
+import { shamashBoundedLoopsDefine, shamashDefine, shamashVersionMark } from "../../../src/rendering/shamash/shadow-functions";
 
 const languages = [
 	{ name: "GLSL", language: ShaderLanguage.GLSL, includes: { ...ShaderStore.IncludesShadersStore } },
@@ -34,7 +35,21 @@ describe("rendering/shamash/light-shaders", () => {
 		expect(patched.lightFragment).not.toBe(includes.lightFragment);
 		expect(patched.lightUboDeclaration).toContain("shadowTexture{X}");
 		expect(patched.clusteredLightingFunctions).toContain("getShamashLight(");
-		expect(patched.pbrClusteredLightingFunctions).toContain("getShamashLight(");
+		expect(patched.pbrClusteredLightingFunctions).toContain("getShamashLight");
+	});
+
+	// The loops whose end is not known are what costs the most on WebGL.
+	test("should have all the loops over the lights end in GLSL", () => {
+		const patched = { ...languages[0].includes };
+		patchLightIncludes(patched, ShaderLanguage.GLSL);
+
+		for (const name of ["lightsFragmentFunctions", "clusteredLightingFunctions", "pbrClusteredLightingFunctions"]) {
+			const used = keepDefined(patched[name], shamashBoundedLoopsDefine);
+
+			expect(used, name).toContain("for (int shamashBatch=0; shamashBatch<1024; ++shamashBatch)");
+			expect(used, name).toContain("for (int shamashBit=0; shamashBit<CLUSTLIGHT_BATCH; ++shamashBit)");
+			expect(used, name).not.toMatch(/while\s*\(|i<=batchRange\.y; i\+=1/);
+		}
 	});
 
 	test.each(languages)("should only add $name code that is compiled when a light generates shadows", ({ language, includes }) => {
@@ -78,6 +93,17 @@ describe("rendering/shamash/light-shaders", () => {
 		expect(patched).toEqual(unexpected);
 	});
 
+	test("should only have the loops end where the browser writes at each of their iterations", () => {
+		const engine = (isWebGPU: boolean, renderer: string) => ({ isWebGPU, getGlInfo: () => ({ renderer }) }) as unknown as AbstractEngine;
+
+		expect(needsShamashBoundedLoops(engine(false, "ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Max, Unspecified Version)"))).toBe(true);
+		expect(needsShamashBoundedLoops(engine(false, "Apple GPU"))).toBe(true);
+
+		expect(needsShamashBoundedLoops(engine(true, "ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Max, Unspecified Version)"))).toBe(false);
+		expect(needsShamashBoundedLoops(engine(false, "Apple M1, or similar"))).toBe(false);
+		expect(needsShamashBoundedLoops(engine(false, "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 Direct3D11 vs_5_0 ps_5_0, D3D11)"))).toBe(false);
+	});
+
 	test("should tell when the shadows are not available", async () => {
 		vi.resetModules();
 
@@ -86,6 +112,8 @@ describe("rendering/shamash/light-shaders", () => {
 		ShaderStore.IncludesShadersStore.lightFragment = "something else";
 
 		const { installShamashLightShaders } = await import("../../../src/rendering/shamash/light-shaders");
+		expect(await installShamashLightShaders(ShaderLanguage.GLSL, true)).toBe(false);
+		expect(warn).not.toHaveBeenCalled();
 		expect(await installShamashLightShaders(ShaderLanguage.GLSL)).toBe(false);
 		expect(warn).toHaveBeenCalledOnce();
 
@@ -93,6 +121,13 @@ describe("rendering/shamash/light-shaders", () => {
 		warn.mockRestore();
 	});
 });
+
+/**
+ * Keeps what is compiled in the blocks that depend on the given define when it is there.
+ */
+function keepDefined(source: string, define: string): string {
+	return source.replace(new RegExp(`#ifdef ${define}\\n([\\s\\S]*?)\\n#else\\n[\\s\\S]*?\\n#endif`, "g"), "$1");
+}
 
 /**
  * Removes all that is compiled only when a light generates shadows, then the spaces.

@@ -14,9 +14,10 @@ import { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import { BindBonesParameters, BindMorphTargetParameters, PrepareDefinesAndAttributesForMorphTargets } from "@babylonjs/core/Materials/materialHelper.functions";
 
 import { IShamashTile } from "./atlas";
+import { ShamashDirectDraws } from "./direct-draws";
 import { getShamashVisibility, IShamashView, shamashLayerSize, ShamashVisibility } from "./views";
 import { IShamashCaster, IShamashCasterGroup } from "./casters";
-import { registerShamashDepthShader, shamashCasterTexels, shamashDataTextureWidth, shamashDepthShaderName, shamashTileTexels } from "./depth-shaders";
+import { registerShamashDepthShader, shamashDepthShaderName, shamashPairsPerRow, shamashPairTexels } from "./depth-shaders";
 
 /**
  * Defines how far out of a tile, in halves of its size, something can be drawn for it to be clipped by the pixel shader. Over this, too
@@ -27,29 +28,46 @@ const maxClippedExtent = 3;
 /**
  * Defines a list of triangles to draw, for several meshes and tiles at once.
  */
-interface IShamashDraw {
+export interface IShamashDraw {
 	group: IShamashCasterGroup;
+	layer: IShamashLayer;
+
 	/**
-	 * Defines, two by two, the tile and the caster of each instance.
+	 * Defines wether or not what is out of the tiles must be removed.
 	 */
-	pairs: number[];
 	isClipped: boolean;
 	/**
 	 * Defines the only tile that must be drawn in, if any.
 	 */
 	scissor: IShamashTile | null;
+	/**
+	 * Defines wether or not the triangles are drawn without the effects of Babylon.js.
+	 */
+	isDirect: boolean;
+	/**
+	 * Defines the draw that is done in place of this one, if any.
+	 */
+	replacement: IShamashDraw | null;
+
+	/**
+	 * Defines the instances to draw, which are stored one after the other: one for each mesh seen through each tile.
+	 */
+	firstPair: number;
+	pairsCount: number;
+	writtenPairs: number;
 }
 
-interface IShamashLayer {
+export interface IShamashLayer {
+	/**
+	 * Defines the last time something was drawn at the time the layer was created. A new one is created each time.
+	 */
+	frame: number;
 	/**
 	 * Defines wether or not nothing of what the layer contains must be kept.
 	 */
 	isCleared: boolean;
 	tiles: IShamashTile[];
-
 	draws: IShamashDraw[];
-	inside: Map<IShamashCasterGroup, IShamashDraw>;
-	clipped: Map<IShamashCasterGroup, IShamashDraw>;
 }
 
 interface IShamashFrameTile {
@@ -59,8 +77,23 @@ interface IShamashFrameTile {
 	/**
 	 * Defines the draws that are done in this tile only.
 	 */
-	scissored: Map<IShamashCasterGroup, IShamashDraw> | null;
+	scissoredDraws: Map<IShamashCasterGroup, IShamashDraw> | null;
 }
+
+/**
+ * Defines the effects that draw a list of triangles, and what they were created for.
+ */
+interface IShamashEffects {
+	signature: number;
+	inside: DrawWrapper;
+	clipped: DrawWrapper;
+	isReady: boolean;
+}
+
+/**
+ * Defines the number of numbers used by a mesh drawn in a tile.
+ */
+const pairLength = shamashPairTexels * 4;
 
 /**
  * Draws the meshes in the tiles of the atlas. The same triangles are drawn at once for all the meshes that share them and for all the
@@ -72,21 +105,30 @@ export class ShamashDepthRenderer {
 	private _shaderLanguage: ShaderLanguage;
 
 	private _wrappers: Map<string, DrawWrapper> = new Map();
+	private _effects: WeakMap<IShamashCasterGroup, IShamashEffects> = new WeakMap();
+	private _directDraws: ShamashDirectDraws | null;
 
 	private _dataTexture: RawTexture | null = null;
 	private _data: Float32Array = new Float32Array(0);
+	private _directData: Float32Array = new Float32Array(0);
 	private _lastEngineFrame: number = -1;
 
+	private _frame: number = 0;
 	private _tiles: IShamashFrameTile[] = [];
 	private _layers: Map<number, IShamashLayer> = new Map();
-	private _casters: IShamashCaster[] = [];
-	private _casterIndices: Map<IShamashCaster, number> = new Map();
-	private _castersCount: number = 0;
+
+	/**
+	 * Defines the meshes seen through the tiles, in the order they were added.
+	 */
+	private _pairDraws: IShamashDraw[] = [];
+	private _pairTiles: IShamashFrameTile[] = [];
+	private _pairWorlds: Float32Array[] = [];
+	private _pairOffsets: number[] = [];
 
 	/**
 	 * Gets the statistics of the last time something was drawn.
 	 */
-	public readonly statistics = { tiles: 0, casters: 0, instances: 0, drawCalls: 0 };
+	public readonly statistics = { tiles: 0, instances: 0, drawCalls: 0 };
 
 	/**
 	 * Constructor.
@@ -96,6 +138,24 @@ export class ShamashDepthRenderer {
 		this._scene = scene;
 		this._engine = scene.getEngine();
 		this._shaderLanguage = this._engine.isWebGPU ? ShaderLanguage.WGSL : ShaderLanguage.GLSL;
+		this._directDraws = ShamashDirectDraws.Create(this._engine);
+	}
+
+	/**
+	 * Tells wether or not the texture that is drawn stores 32 bits per texel instead of 16.
+	 */
+	public set isHighPrecision(isHighPrecision: boolean) {
+		if (this._directDraws) {
+			this._directDraws.depthFormat = isHighPrecision ? "depth32float" : "depth16unorm";
+		}
+	}
+
+	/**
+	 * Gets the format of the texture that is drawn, for the triangles that are drawn without the effects of Babylon.js: once they are ready
+	 * for it, they remain so.
+	 */
+	public get directFormat(): string {
+		return this._directDraws?.depthFormat ?? "";
 	}
 
 	/**
@@ -110,23 +170,33 @@ export class ShamashDepthRenderer {
 	 * @param group defines the reference to the triangles to draw.
 	 */
 	public isReady(group: IShamashCasterGroup): boolean {
+		const isReady = this._directDraws?.isReady(group) ?? null;
+		group.readyFor = isReady ? this.directFormat : null;
+
+		if (isReady !== null) {
+			return isReady;
+		}
+
 		if (group.alphaTexture && !group.alphaTexture.isReady()) {
 			return false;
 		}
 
-		const inside = this._getWrapper(group, false).effect!.isReady();
-		return this._getWrapper(group, true).effect!.isReady() && inside;
+		return this._getEffects(group).isReady;
 	}
 
 	/**
 	 * Forgets all that was to be drawn.
 	 */
 	public clear(): void {
+		++this._frame;
+
 		this._tiles = [];
-		this._casters = [];
-		this._castersCount = 0;
 		this._layers.clear();
-		this._casterIndices.clear();
+
+		this._pairDraws.length = 0;
+		this._pairTiles.length = 0;
+		this._pairWorlds.length = 0;
+		this._pairOffsets.length = 0;
 	}
 
 	/**
@@ -138,12 +208,12 @@ export class ShamashDepthRenderer {
 	public addTile(tile: IShamashTile, view: IShamashView): number {
 		let layer = this._layers.get(tile.layer);
 		if (!layer) {
-			layer = { isCleared: false, tiles: [], draws: [], inside: new Map(), clipped: new Map() };
+			layer = { frame: this._frame, isCleared: false, tiles: [], draws: [] };
 			this._layers.set(tile.layer, layer);
 		}
 
 		layer.tiles.push(tile);
-		return this._tiles.push({ tile, view, layer, scissored: null }) - 1;
+		return this._tiles.push({ tile, view, layer, scissoredDraws: null }) - 1;
 	}
 
 	/**
@@ -163,51 +233,45 @@ export class ShamashDepthRenderer {
 	 * @param caster defines the reference to the mesh to draw.
 	 * @param copy defines the index of the thin instance to draw, else 0.
 	 */
-	public addCaster(tileIndex: number, caster: IShamashCaster, copy: number): void {
+	public addCaster(tileIndex: number, { groups, spheres, worlds }: IShamashCaster, copy: number): void {
+		const at = copy * 4;
+		const visibility = getShamashVisibility(this._tiles[tileIndex].view, spheres[at], spheres[at + 1], spheres[at + 2], spheres[at + 3]);
+
+		if (visibility !== ShamashVisibility.Outside) {
+			for (const group of groups) {
+				this.addTriangles(tileIndex, group, visibility, spheres, worlds, copy);
+			}
+		}
+	}
+
+	/**
+	 * Draws triangles in a tile.
+	 * @param tileIndex defines the index of the tile, as returned by "addTile".
+	 * @param group defines the reference to the triangles to draw.
+	 * @param visibility defines how they are seen through the tile.
+	 * @param spheres defines the list that contains the sphere that surrounds them.
+	 * @param worlds defines the list that contains the first three rows of their world matrix.
+	 * @param index defines where they are in both of the lists.
+	 */
+	public addTriangles(tileIndex: number, group: IShamashCasterGroup, visibility: ShamashVisibility, spheres: Float32Array, worlds: Float32Array, index: number): void {
 		const frameTile = this._tiles[tileIndex];
-		const { view, layer, tile } = frameTile;
-		const { spheres } = caster;
+		const { layer, view } = frameTile;
 
-		const x = spheres[copy * 4];
-		const y = spheres[copy * 4 + 1];
-		const z = spheres[copy * 4 + 2];
-		const radius = spheres[copy * 4 + 3];
-
-		const visibility = getShamashVisibility(view, x, y, z, radius);
-		if (visibility === ShamashVisibility.Outside) {
-			return;
+		let draw: IShamashDraw;
+		if (visibility === ShamashVisibility.Inside) {
+			draw = group.insideDraw?.layer === layer ? group.insideDraw : (group.insideDraw = this._startDraw(group.insideDraw, group, layer, false));
+		} else if (getExtent(view, spheres[index * 4], spheres[index * 4 + 1], spheres[index * 4 + 2], spheres[index * 4 + 3]) <= maxClippedExtent) {
+			draw = group.clippedDraw?.layer === layer ? group.clippedDraw : (group.clippedDraw = this._startDraw(group.clippedDraw, group, layer, true));
+		} else {
+			draw = this._getScissoredDraw(frameTile, group);
 		}
 
-		let first = this._casterIndices.get(caster);
-		if (first === undefined) {
-			first = this._castersCount;
-			this._casters.push(caster);
-			this._casterIndices.set(caster, first);
-			this._castersCount += caster.count;
-		}
+		++draw.pairsCount;
 
-		for (const group of caster.groups) {
-			let draws = layer.inside;
-			let scissor: IShamashTile | null = null;
-
-			if (visibility === ShamashVisibility.Crossing) {
-				if (getExtent(view, x, y, z, radius) <= maxClippedExtent) {
-					draws = layer.clipped;
-				} else {
-					scissor = tile;
-					draws = frameTile.scissored ??= new Map();
-				}
-			}
-
-			let draw = draws.get(group);
-			if (!draw) {
-				draw = { group, scissor, isClipped: draws === layer.clipped, pairs: [] };
-				draws.set(group, draw);
-				layer.draws.push(draw);
-			}
-
-			draw.pairs.push(tileIndex, first + copy);
-		}
+		this._pairDraws.push(draw);
+		this._pairTiles.push(frameTile);
+		this._pairWorlds.push(worlds);
+		this._pairOffsets.push(index * 12);
 	}
 
 	/**
@@ -216,7 +280,6 @@ export class ShamashDepthRenderer {
 	 */
 	public render(renderTarget: RenderTargetWrapper): void {
 		this.statistics.tiles = this._tiles.length;
-		this.statistics.casters = this._castersCount;
 		this.statistics.instances = 0;
 		this.statistics.drawCalls = 0;
 
@@ -224,16 +287,20 @@ export class ShamashDepthRenderer {
 			return;
 		}
 
-		const firstPairs = this._upload();
+		this._upload();
 
 		const engine = this._engine;
 		const useReverseDepthBuffer = engine.useReverseDepthBuffer;
 		const depthFunction = engine.getDepthFunction();
 		const colorWrite = engine.getColorWrite();
+		const compatibilityMode = engine.compatibilityMode;
 
 		if (useReverseDepthBuffer) {
 			engine.useReverseDepthBuffer = false;
 		}
+
+		// Without it, the WebGPU engine records each draw call to replay it on the next frames. None of these will be the same.
+		engine.compatibilityMode = true;
 
 		this._layers.forEach((layer, index) => {
 			engine.bindFramebuffer(renderTarget, 0, shamashLayerSize, shamashLayerSize, true, 0, index);
@@ -257,22 +324,13 @@ export class ShamashDepthRenderer {
 				engine.enableScissor(0, 0, shamashLayerSize, shamashLayerSize);
 			}
 
-			for (const draw of layer.draws) {
-				if (!draw.scissor) {
-					this._draw(draw, firstPairs.get(draw)!);
-				}
-			}
-
-			for (const draw of layer.draws) {
-				if (draw.scissor) {
-					engine.enableScissor(draw.scissor.x, draw.scissor.y, draw.scissor.size, draw.scissor.size);
-					this._draw(draw, firstPairs.get(draw)!);
-				}
-			}
+			this._drawLayer(layer);
 
 			engine.disableScissor();
 			engine.unBindFramebuffer(renderTarget, true);
 		});
+
+		engine.compatibilityMode = compatibilityMode;
 
 		if (useReverseDepthBuffer) {
 			engine.useReverseDepthBuffer = true;
@@ -290,22 +348,120 @@ export class ShamashDepthRenderer {
 	public dispose(): void {
 		this.clear();
 
+		this._directDraws?.dispose();
+
 		this._dataTexture?.dispose();
 		this._dataTexture = null;
 
 		this._wrappers.forEach((wrapper) => wrapper.dispose());
 		this._wrappers.clear();
+		this._effects = new WeakMap();
 	}
 
-	private _draw(draw: IShamashDraw, firstPair: number): void {
-		const engine = this._engine;
-		const { group, isClipped, pairs } = draw;
+	/**
+	 * Starts a draw call for the given triangles. The last one they were added to is used again, unless it is in another layer of the same frame.
+	 */
+	private _startDraw(last: IShamashDraw | null, group: IShamashCasterGroup, layer: IShamashLayer, isClipped: boolean): IShamashDraw {
+		const isDirect = group.readyFor !== null && group.readyFor === this.directFormat;
 
-		const wrapper = this._getWrapper(group, isClipped);
-		const effect = wrapper.effect!;
-		if (!effect.isReady() || (group.alphaTexture && !group.alphaTexture.isReady())) {
+		let draw = last;
+		if (draw && draw.layer.frame !== layer.frame) {
+			draw.layer = layer;
+			draw.isDirect = isDirect;
+			draw.replacement = null;
+			draw.pairsCount = 0;
+			draw.writtenPairs = 0;
+		} else {
+			draw = { group, layer, isClipped, scissor: null, isDirect, replacement: null, firstPair: 0, pairsCount: 0, writtenPairs: 0 };
+		}
+
+		layer.draws.push(draw);
+		return draw;
+	}
+
+	/**
+	 * Returns the draw call for the given triangles that is done in a single tile.
+	 */
+	private _getScissoredDraw(frameTile: IShamashFrameTile, group: IShamashCasterGroup): IShamashDraw {
+		const draws = (frameTile.scissoredDraws ??= new Map());
+
+		let draw = draws.get(group);
+		if (!draw) {
+			draw = this._startDraw(null, group, frameTile.layer, false);
+			draw.scissor = frameTile.tile;
+			draws.set(group, draw);
+		}
+
+		return draw;
+	}
+
+	private _drawLayer({ draws }: IShamashLayer): void {
+		const engine = this._engine;
+
+		for (const draw of draws) {
+			if (!draw.isDirect && !draw.scissor) {
+				this._draw(draw);
+			}
+		}
+
+		for (const draw of draws) {
+			if (!draw.isDirect && draw.scissor) {
+				engine.enableScissor(draw.scissor.x, draw.scissor.y, draw.scissor.size, draw.scissor.size);
+				this._draw(draw);
+			}
+		}
+
+		if (!this._directDraws || !draws.some((draw) => draw.isDirect)) {
 			return;
 		}
+
+		// The engine knows nothing about these: they come last. Those that are drawn the same way follow each other.
+		this._directDraws.begin();
+
+		for (const isClipped of [true, false]) {
+			for (const draw of draws) {
+				if (draw.isDirect && !draw.scissor && draw.isClipped === isClipped) {
+					this._drawDirectly(draw);
+				}
+			}
+		}
+
+		let scissor: IShamashTile | null = null;
+		for (const draw of draws) {
+			if (draw.isDirect && draw.scissor) {
+				if (scissor !== draw.scissor) {
+					scissor = draw.scissor;
+					this._directDraws.setScissor(scissor);
+				}
+
+				this._drawDirectly(draw);
+			}
+		}
+
+		this._directDraws.end();
+	}
+
+	private _drawDirectly({ group, isClipped, firstPair, pairsCount }: IShamashDraw): void {
+		if (pairsCount > 0 && this._directDraws!.draw(group, isClipped, firstPair, pairsCount)) {
+			this.statistics.instances += pairsCount;
+			++this.statistics.drawCalls;
+		}
+	}
+
+	private _draw({ group, isClipped, firstPair, pairsCount }: IShamashDraw): void {
+		if (pairsCount === 0) {
+			return;
+		}
+
+		const engine = this._engine;
+
+		const effects = this._getEffects(group);
+		if (!effects.isReady || (group.alphaTexture && !group.alphaTexture.isReady())) {
+			return;
+		}
+
+		const wrapper = isClipped ? effects.clipped : effects.inside;
+		const effect = wrapper.effect!;
 
 		// The same wrapper is used for different triangles in the same frame: nothing of the previous draw call must be kept.
 		wrapper.drawContext?.reset();
@@ -327,14 +483,13 @@ export class ShamashDepthRenderer {
 
 		group.geometry._bind(effect, group.isIndexed ? undefined : null);
 
-		const count = pairs.length / 2;
 		if (group.isIndexed) {
-			engine.drawElementsType(Material.TriangleFillMode, group.start, group.count, count);
+			engine.drawElementsType(Material.TriangleFillMode, group.start, group.count, pairsCount);
 		} else {
-			engine.drawArraysType(Material.TriangleFillMode, group.start, group.count, count);
+			engine.drawArraysType(Material.TriangleFillMode, group.start, group.count, pairsCount);
 		}
 
-		this.statistics.instances += count;
+		this.statistics.instances += pairsCount;
 		++this.statistics.drawCalls;
 	}
 
@@ -350,54 +505,67 @@ export class ShamashDepthRenderer {
 	}
 
 	/**
-	 * Writes all that is drawn in a frame in a unique texture.
-	 * @returns the index of the first pair of each draw call in the texture.
+	 * Gives their place to the instances of each draw call, then writes them all at once.
 	 */
-	private _upload(): Map<IShamashDraw, number> {
-		const firstCaster = this._tiles.length * shamashTileTexels;
-		const firstPair = firstCaster + this._castersCount * shamashCasterTexels;
+	private _upload(): void {
+		const pairDraws = this._pairDraws;
 
-		const firstPairs: Map<IShamashDraw, number> = new Map();
-		let texelsCount = firstPair;
-		this._layers.forEach((layer) => {
-			for (const draw of layer.draws) {
-				firstPairs.set(draw, texelsCount);
-				texelsCount += draw.pairs.length / 2;
+		// What moves is small on the screen: drawing it at once, all of it clipped, costs less than one more draw call.
+		const moving = this._layers.get(0);
+		moving?.draws.forEach((draw) => {
+			const clipped = draw.group.clippedDraw;
+			if (clipped?.layer === moving && !draw.isClipped && !draw.scissor) {
+				clipped.pairsCount += draw.pairsCount;
+				draw.pairsCount = 0;
+				draw.replacement = clipped;
 			}
 		});
 
-		const rowsCount = Math.ceil(texelsCount / shamashDataTextureWidth);
-		this._reserve(rowsCount);
-
-		const data = this._data;
-
-		this._tiles.forEach(({ tile, view }, index) => {
-			const at = index * shamashTileTexels * 4;
-			const middleX = tile.x + tile.size / 2;
-			const middleY = tile.y + tile.size / 2;
-
-			data.set([view.x, view.y, view.z, view.near], at);
-			data.set(view.right, at + 4);
-			data[at + 7] = view.spread;
-			data.set(view.up, at + 8);
-			data[at + 11] = tile.size / shamashLayerSize;
-			data.set(view.ahead, at + 12);
-			data[at + 15] = middleX + middleY * 4096;
+		let pairsCount = 0;
+		let directPairsCount = 0;
+		this._layers.forEach(({ draws }) => {
+			for (const draw of draws) {
+				if (draw.isDirect) {
+					draw.firstPair = directPairsCount;
+					directPairsCount += draw.pairsCount;
+				} else {
+					draw.firstPair = pairsCount;
+					pairsCount += draw.pairsCount;
+				}
+			}
 		});
 
-		let caster = firstCaster * 4;
-		for (const { worlds, count } of this._casters) {
-			data.set(worlds, caster);
-			caster += count * shamashCasterTexels * 4;
+		const rowsCount = Math.ceil(pairsCount / shamashPairsPerRow);
+		if (rowsCount > 0) {
+			this._reserve(rowsCount);
 		}
 
-		firstPairs.forEach((first, { pairs }) => {
-			for (let i = 0, at = first * 4; i < pairs.length; i += 2, at += 4) {
-				data[at] = pairs[i] * shamashTileTexels;
-				data[at + 1] = firstCaster + pairs[i + 1] * shamashCasterTexels;
-			}
-		});
+		if (this._directData.length < directPairsCount * pairLength) {
+			this._directData = new Float32Array(2 ** Math.ceil(Math.log2(directPairsCount * pairLength)));
+		}
 
+		for (let i = 0, length = pairDraws.length; i < length; ++i) {
+			const draw = pairDraws[i].replacement ?? pairDraws[i];
+			const at = (draw.firstPair + draw.writtenPairs++) * pairLength;
+
+			writePair(draw.isDirect ? this._directData : this._data, at, this._pairTiles[i], this._pairWorlds[i], this._pairOffsets[i]);
+		}
+
+		if (rowsCount > 0) {
+			this._uploadTexture(rowsCount);
+		}
+
+		if (directPairsCount > 0) {
+			const first = this._directDraws!.upload(this._directData, directPairsCount);
+			this._layers.forEach(({ draws }) => {
+				for (const draw of draws) {
+					draw.firstPair += draw.isDirect ? first : 0;
+				}
+			});
+		}
+	}
+
+	private _uploadTexture(rowsCount: number): void {
 		if (this._engine.isWebGPU && this._lastEngineFrame === this._engine.frameId) {
 			// On WebGPU the textures are written before the commands that are not submitted yet are executed: those of a previous
 			// call, in the same frame, would read what is written now.
@@ -405,40 +573,44 @@ export class ShamashDepthRenderer {
 		}
 		this._lastEngineFrame = this._engine.frameId;
 
-		(this._engine as ThinEngine).updateTextureData(
-			this._dataTexture!.getInternalTexture()!,
-			data.subarray(0, rowsCount * shamashDataTextureWidth * 4),
-			0,
-			0,
-			shamashDataTextureWidth,
-			rowsCount
-		);
+		const width = shamashPairsPerRow * shamashPairTexels;
 
-		return firstPairs;
+		(this._engine as ThinEngine).updateTextureData(this._dataTexture!.getInternalTexture()!, this._data.subarray(0, rowsCount * width * 4), 0, 0, width, rowsCount);
 	}
 
 	private _reserve(rowsCount: number): void {
-		const length = rowsCount * shamashDataTextureWidth * 4;
-		if (this._dataTexture && this._data.length >= length) {
+		const width = shamashPairsPerRow * shamashPairTexels;
+		if (this._dataTexture && this._data.length >= rowsCount * width * 4) {
 			return;
 		}
 
 		// A bit more than needed, not to do it again as soon as something appears.
-		const height = Math.max(16, 2 ** Math.ceil(Math.log2(rowsCount)));
+		const height = Math.max(4, 2 ** Math.ceil(Math.log2(rowsCount)));
 
-		this._data = new Float32Array(height * shamashDataTextureWidth * 4);
+		this._data = new Float32Array(height * width * 4);
 		this._dataTexture?.dispose();
-		this._dataTexture = RawTexture.CreateRGBATexture(
-			this._data,
-			shamashDataTextureWidth,
-			height,
-			this._scene,
-			false,
-			false,
-			Constants.TEXTURE_NEAREST_SAMPLINGMODE,
-			Constants.TEXTURETYPE_FLOAT
-		);
+		this._dataTexture = RawTexture.CreateRGBATexture(this._data, width, height, this._scene, false, false, Constants.TEXTURE_NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_FLOAT);
 		this._dataTexture.name = "ShamashDataTexture";
+	}
+
+	/**
+	 * Returns the effects that draw the given triangles. They are looked for again only once what deforms the triangles has changed.
+	 */
+	private _getEffects(group: IShamashCasterGroup): IShamashEffects {
+		const signature = getEffectsSignature(group);
+
+		let effects = this._effects.get(group);
+		if (effects?.signature !== signature) {
+			effects = { signature, inside: this._getWrapper(group, false), clipped: this._getWrapper(group, true), isReady: false };
+			this._effects.set(group, effects);
+		}
+
+		if (!effects.isReady) {
+			const isInsideReady = effects.inside.effect!.isReady();
+			effects.isReady = effects.clipped.effect!.isReady() && isInsideReady;
+		}
+
+		return effects;
 	}
 
 	/**
@@ -529,6 +701,52 @@ export class ShamashDepthRenderer {
 			this._engine
 		);
 	}
+}
+
+/**
+ * Returns a number that changes when the triangles need other effects than the ones they had: only what deforms them can have changed.
+ */
+function getEffectsSignature({ deformedMesh, alphaTexture }: IShamashCasterGroup): number {
+	let signature = alphaTexture?.coordinatesIndex ?? 0;
+
+	if (deformedMesh) {
+		const { skeleton, morphTargetManager, bakedVertexAnimationManager } = deformedMesh;
+
+		signature = signature * 16 + (deformedMesh.useBones && deformedMesh.computeBonesUsingShaders ? deformedMesh.numBoneInfluencers : 0);
+		signature = signature * 1024 + (skeleton?.bones.length ?? 0);
+		signature = signature * 256 + (morphTargetManager ? morphTargetManager.numMaxInfluencers || morphTargetManager.numInfluencers : 0);
+		signature =
+			signature * 8 +
+			(skeleton?.isUsingTextureForMatrices ? 1 : 0) +
+			(morphTargetManager?.isUsingTextureForTargets ? 2 : 0) +
+			(bakedVertexAnimationManager?.isEnabled ? 4 : 0);
+	}
+
+	return signature;
+}
+
+/**
+ * Writes what takes the positions of a mesh to what is seen through a tile. Everything is relative to the light: nothing is lost far from
+ * the center of the scene.
+ */
+function writePair(data: Float32Array, at: number, { view, tile }: IShamashFrameTile, worlds: Float32Array, world: number): void {
+	const { right, up, ahead, spread } = view;
+
+	for (let column = 0; column < 4; ++column) {
+		const isOrigin = column === 3;
+		const x = worlds[world + column] - (isOrigin ? view.x : 0);
+		const y = worlds[world + 4 + column] - (isOrigin ? view.y : 0);
+		const z = worlds[world + 8 + column] - (isOrigin ? view.z : 0);
+
+		data[at + column] = (x * right[0] + y * right[1] + z * right[2]) * spread;
+		data[at + 4 + column] = (x * up[0] + y * up[1] + z * up[2]) * spread;
+		data[at + 8 + column] = x * ahead[0] + y * ahead[1] + z * ahead[2];
+	}
+
+	data[at + 12] = tile.size / shamashLayerSize;
+	data[at + 13] = (tile.x * 2 + tile.size) / shamashLayerSize - 1;
+	data[at + 14] = (tile.y * 2 + tile.size) / shamashLayerSize - 1;
+	data[at + 15] = view.near;
 }
 
 /**

@@ -61,6 +61,12 @@ export interface IShamashView {
 	 */
 	spread: number;
 	/**
+	 * Defines how far on its side something is seen for each unit it is ahead, and how much further the center of a sphere can be for each
+	 * unit of its radius.
+	 */
+	widest: number;
+	lean: number;
+	/**
 	 * Defines the distance, along the direction the tile looks at, under which nothing is drawn.
 	 */
 	near: number;
@@ -146,27 +152,22 @@ export function getShamashTilePosition(index: number, size: number): { x: number
  * @param y defines the position of the sphere relative to the light on the y axis.
  * @param z defines the position of the sphere relative to the light on the z axis.
  * @param radius defines the radius of the sphere.
+ * @param innerShare defines the share of the tiles that is not used by the texels drawn around them. @see getShamashInnerShare
  * @returns a bit for each side, in the order of "shamashCubeSides".
  */
-export function findShamashCubeSides(x: number, y: number, z: number, radius: number): number {
-	// The planes between two sides are at 45 degrees. The texels drawn around the tiles see a bit further.
-	const slack = radius * Math.SQRT2 * 1.05;
+export function findShamashCubeSides(x: number, y: number, z: number, radius: number, innerShare: number): number {
+	const farX = Math.abs(x);
+	const farY = Math.abs(y);
+	const farZ = Math.abs(z);
 
-	let sides = 0;
-	for (let axis = 0; axis < 3; ++axis) {
-		const along = axis === 0 ? x : axis === 1 ? y : z;
-		const across = axis === 0 ? Math.max(Math.abs(y), Math.abs(z)) : axis === 1 ? Math.max(Math.abs(x), Math.abs(z)) : Math.max(Math.abs(x), Math.abs(y));
+	// Without the texels drawn around the tiles, which see a bit further, the planes between two sides would be at 45 degrees.
+	const slack = radius * Math.sqrt(1 + innerShare * innerShare);
 
-		if (along > -radius && across * 0.95 - along < slack) {
-			sides |= 1 << (axis * 2);
-		}
+	const leastX = Math.max(-radius, Math.max(farY, farZ) * innerShare - slack);
+	const leastY = Math.max(-radius, Math.max(farX, farZ) * innerShare - slack);
+	const leastZ = Math.max(-radius, Math.max(farX, farY) * innerShare - slack);
 
-		if (-along > -radius && across * 0.95 + along < slack) {
-			sides |= 1 << (axis * 2 + 1);
-		}
-	}
-
-	return sides;
+	return (x > leastX ? 1 : 0) | (-x > leastX ? 2 : 0) | (y > leastY ? 4 : 0) | (-y > leastY ? 8 : 0) | (z > leastZ ? 16 : 0) | (-z > leastZ ? 32 : 0);
 }
 
 /**
@@ -196,7 +197,7 @@ export enum ShamashVisibility {
  * @param radius defines the radius of the sphere.
  */
 export function getShamashVisibility(view: IShamashView, x: number, y: number, z: number, radius: number): ShamashVisibility {
-	const { right, up, ahead } = view;
+	const { right, up, ahead, widest } = view;
 
 	const wayX = x - view.x;
 	const wayY = y - view.y;
@@ -207,9 +208,7 @@ export function getShamashVisibility(view: IShamashView, x: number, y: number, z
 		return ShamashVisibility.Outside;
 	}
 
-	// How far on its side something is seen, for each unit it is ahead.
-	const widest = 1 / view.spread;
-	const lean = radius * Math.sqrt(1 + widest * widest);
+	const lean = radius * view.lean;
 
 	const aside = Math.max(Math.abs(wayX * right[0] + wayY * right[1] + wayZ * right[2]), Math.abs(wayX * up[0] + wayY * up[1] + wayZ * up[2]));
 	const past = aside - along * widest;
@@ -221,13 +220,18 @@ export function getShamashVisibility(view: IShamashView, x: number, y: number, z
 	return past < -lean && along - radius > view.near ? ShamashVisibility.Inside : ShamashVisibility.Crossing;
 }
 
+function getSpread(spread: number): { spread: number; widest: number; lean: number } {
+	const widest = 1 / spread;
+	return { spread, widest, lean: Math.sqrt(1 + widest * widest) };
+}
+
 /**
  * Returns what is seen from a light through one of the sides of the cube that surrounds it.
  * @param eye defines where the light is and how far it is drawn from.
  * @param side defines the index of the side, in the order of "shamashCubeSides".
  */
 export function getShamashCubeView({ x, y, z, innerShare, near, reach }: IShamashEye, side: number): IShamashView {
-	return { x, y, z, ...shamashCubeSides[side], spread: innerShare, near, reach };
+	return { x, y, z, ...shamashCubeSides[side], ...getSpread(innerShare), near, reach };
 }
 
 /**
@@ -257,7 +261,7 @@ export function getShamashSpotView({ x, y, z, innerShare, near, reach }: IShamas
 	const right: Direction = [sideX / length, sideY / length, sideZ / length];
 	const up: Direction = [ahead[1] * right[2] - ahead[2] * right[1], ahead[2] * right[0] - ahead[0] * right[2], ahead[0] * right[1] - ahead[1] * right[0]];
 
-	return { x, y, z, right, up, ahead, spread: innerShare / Math.tan(Math.max(0.01, angle) / 2), near, reach };
+	return { x, y, z, right, up, ahead, ...getSpread(innerShare / Math.tan(Math.max(0.01, angle) / 2)), near, reach };
 }
 
 /**

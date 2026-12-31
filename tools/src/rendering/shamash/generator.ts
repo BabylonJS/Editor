@@ -22,7 +22,11 @@ export interface IShamashShadowsSource {
 	readonly shadowMap: RenderTargetTexture;
 	readonly filteringQuality: ShamashFilteringQuality;
 	/**
-	 * Defines the index, in the texture that contains the lights, of the first row that contains their shadows.
+	 * Defines wether or not the materials must not be compiled with the shadows anymore. Those that still are must have what they read.
+	 */
+	readonly areStopped: boolean;
+	/**
+	 * Defines the index, in what contains the lights, of the first row that contains their shadows.
 	 */
 	readonly firstRow: number;
 	/**
@@ -83,6 +87,11 @@ export class ShamashShadowGenerator implements IShadowGenerator {
 	 * @param lightIndex defines the index of the light in the material.
 	 */
 	public prepareDefines(defines: MaterialDefines, lightIndex: number): void {
+		if (this._source.areStopped) {
+			ShamashShadowGenerator.ResetDefines(defines, lightIndex);
+			return;
+		}
+
 		const name = `${shamashDefine}${lightIndex}`;
 		const isNew = defines[name] === undefined || defines[shamashFilterDefine] === undefined;
 

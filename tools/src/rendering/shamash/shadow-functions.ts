@@ -4,7 +4,7 @@ import { shamashDarknessShare, shamashFilterRadius, shamashLayerSize, shamashMin
  * Defines the version of what is written for the shaders of the shadows. To be changed each time something in it does: several copies of this
  * module, whose versions may differ, share the shaders of Babylon.js. That's the case of the editor and of the project it plays.
  */
-export const shamashShadersVersion = 1;
+export const shamashShadersVersion = 2;
 
 /**
  * Defines the define that tells a shader that at least one of the lights generates shadows.
@@ -12,9 +12,20 @@ export const shamashShadersVersion = 1;
 export const shamashDefine = "SHAMASH";
 
 /**
+ * Defines the define that tells a shader to compute the lights with loops whose number of iterations is known.
+ */
+export const shamashBoundedLoopsDefine = `${shamashDefine}_BOUNDED_LOOPS`;
+
+/**
  * Defines the define that tells a shader the quality of the filtering of the shadows.
  */
 export const shamashFilterDefine = "SHAMASH_FILTER";
+
+/**
+ * Defines the name, followed by the index of the light, of the storage buffer that contains the same thing as the texture of the clustered light
+ * container, for the materials. Only on WebGPU: what is read of the lights and of their shadows is what costs the most, and far less from there.
+ */
+export const shamashLampsBufferName = "shamashLamps";
 
 /**
  * Defines what tells the version in the sources of the shaders.
@@ -143,6 +154,87 @@ vec3 getShamashFacing(vec3 position, vec3 view) {
 `;
 
 /**
+ * Returns the function that tells how much of a light reaches a position, in WGSL.
+ * @param declaration defines the name and the parameters of the function.
+ * @param read defines the function that returns the code that reads what is stored of the lights, at the given column and row.
+ * @param atlas defines the code of the texture that contains what is seen from the lights and of its sampler.
+ * @param info defines the code of the information about the shadows.
+ */
+function getLightFunctionWGSL(declaration: string, read: (column: string, row: string) => string, atlas: string, info: string): string {
+	return /* wgsl */ `
+fn ${declaration} -> f32 {
+	let row = u32(${info}.x) + index;
+
+	let look = ${read("0u", "row")};
+	if (look.x == 0.0) {
+		return 1.0;
+	}
+
+	let size = abs(look.x);
+	let softness = floor(look.z) / ${softnessSteps};
+	var at: vec3f;
+	var tiles: vec2f;
+
+	if (look.x < 0.0) {
+		let tile = ${read("1u", "row")};
+		let ahead = ${read("3u", "index")}.xyz;
+		let right = normalize(select(vec3f(ahead.z, 0.0, -ahead.x), vec3f(0.0, ahead.z, -ahead.y), tile.w > 0.5));
+		let moved = fromLight + facing * (dot(fromLight, ahead) * look.w);
+
+		at = vec3f(vec2f(dot(moved, right), dot(moved, cross(ahead, right))) * tile.z, dot(moved, ahead));
+		tiles = tile.xy;
+
+		if (max(abs(at.x), abs(at.y)) > at.z) {
+			return 1.0;
+		}
+	} else {
+		let off = abs(fromLight);
+		let moved = fromLight + facing * (max(max(off.x, off.y), off.z) * look.w);
+		let away = abs(moved);
+
+		var axis = 3u;
+		var ahead = moved.z;
+		at = vec3f(moved.xy, away.z);
+
+		if (away.x >= max(away.y, away.z)) {
+			axis = 1u;
+			ahead = moved.x;
+			at = vec3f(moved.zy, away.x);
+		} else if (away.y >= away.z) {
+			axis = 2u;
+			ahead = moved.y;
+			at = vec3f(moved.xz, away.y);
+		}
+
+		let sides = ${read("axis", "row")};
+		tiles = select(sides.xy, sides.zw, ahead < 0.0);
+		at = vec3f(at.xy * max(${minShare}, 1.0 - 4.0 * max(2.0, ceil(softness * ${filterRadius} + 1.0)) / size), at.z);
+	}
+
+	let light = readShamash(${atlas}, tiles, size, at.xy / at.z * 0.5 + 0.5, 1.0 - look.y / at.z - ${info}.y, softness);
+	return mix(fract(look.z) / ${darknessShare}, 1.0, light);
+}
+`;
+}
+
+/**
+ * Defines what is declared for each light of a material that generates shadows, in WGSL: its buffer, and the functions that read it.
+ */
+export const shamashLightDeclarationWGSL = /* wgsl */ `
+var<storage,read> ${shamashLampsBufferName}{X}: array<vec4f>;
+
+fn getShamashLamp{X}(index: u32) -> ClusteredLight {
+	let at = index * 5u;
+	return ClusteredLight(${[0, 1, 2, 3, 4].map((column) => `${shamashLampsBufferName}{X}[at + ${column}u]`).join(", ")});
+}
+${getLightFunctionWGSL(
+	"getShamashLight{X}(index: u32, fromLight: vec3f, facing: vec3f)",
+	(column, row) => `${shamashLampsBufferName}{X}[${row} * 5u + ${column}]`,
+	"shadowTexture{X}, shadowTexture{X}Sampler",
+	"light{X}.shadowsInfo"
+)}`;
+
+/**
  * Defines the functions that read the shadows, in WGSL. @see shamashFunctions
  */
 export const shamashFunctionsWGSL = /* wgsl */ `
@@ -182,59 +274,12 @@ fn readShamash(atlas: texture_depth_2d_array, atlasSampler: sampler_comparison, 
 	return light;
 }
 
-fn getShamashLight(lightDataTexture: texture_2d<f32>, atlas: texture_depth_2d_array, atlasSampler: sampler_comparison, info: vec3f, index: u32, fromLight: vec3f, facing: vec3f) -> f32 {
-	let row = u32(info.x) + index;
-
-	let look = textureLoad(lightDataTexture, vec2u(0u, row), 0);
-	if (look.x == 0.0) {
-		return 1.0;
-	}
-
-	let size = abs(look.x);
-	let softness = floor(look.z) / ${softnessSteps};
-	var at: vec3f;
-	var tiles: vec2f;
-
-	if (look.x < 0.0) {
-		let tile = textureLoad(lightDataTexture, vec2u(1u, row), 0);
-		let ahead = textureLoad(lightDataTexture, vec2u(3u, index), 0).xyz;
-		let right = normalize(select(vec3f(ahead.z, 0.0, -ahead.x), vec3f(0.0, ahead.z, -ahead.y), tile.w > 0.5));
-		let moved = fromLight + facing * (dot(fromLight, ahead) * look.w);
-
-		at = vec3f(vec2f(dot(moved, right), dot(moved, cross(ahead, right))) * tile.z, dot(moved, ahead));
-		tiles = tile.xy;
-
-		if (max(abs(at.x), abs(at.y)) > at.z) {
-			return 1.0;
-		}
-	} else {
-		let off = abs(fromLight);
-		let moved = fromLight + facing * (max(max(off.x, off.y), off.z) * look.w);
-		let away = abs(moved);
-
-		var axis = 3u;
-		var ahead = moved.z;
-		at = vec3f(moved.xy, away.z);
-
-		if (away.x >= max(away.y, away.z)) {
-			axis = 1u;
-			ahead = moved.x;
-			at = vec3f(moved.zy, away.x);
-		} else if (away.y >= away.z) {
-			axis = 2u;
-			ahead = moved.y;
-			at = vec3f(moved.xz, away.y);
-		}
-
-		let sides = textureLoad(lightDataTexture, vec2u(axis, row), 0);
-		tiles = select(sides.xy, sides.zw, ahead < 0.0);
-		at = vec3f(at.xy * max(${minShare}, 1.0 - 4.0 * max(2.0, ceil(softness * ${filterRadius} + 1.0)) / size), at.z);
-	}
-
-	let light = readShamash(atlas, atlasSampler, tiles, size, at.xy / at.z * 0.5 + 0.5, 1.0 - look.y / at.z - info.y, softness);
-	return mix(fract(look.z) / ${darknessShare}, 1.0, light);
-}
-
+${getLightFunctionWGSL(
+	"getShamashLight(lightDataTexture: texture_2d<f32>, atlas: texture_depth_2d_array, atlasSampler: sampler_comparison, info: vec3f, index: u32, fromLight: vec3f, facing: vec3f)",
+	(column, row) => `textureLoad(lightDataTexture, vec2u(${column}, ${row}), 0)`,
+	"atlas, atlasSampler",
+	"info"
+)}
 fn getShamashFacing(position: vec3f, view: vec3f) -> vec3f {
 	let facing = cross(dpdx(position), dpdy(position));
 	return facing / max(length(facing), 1e-20) * select(1.0, -1.0, dot(facing, view) < 0.0);

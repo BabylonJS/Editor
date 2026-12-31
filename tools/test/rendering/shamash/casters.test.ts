@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { Scene } from "@babylonjs/core/scene";
 import { Constants } from "@babylonjs/core/Engines/constants";
-import { Matrix } from "@babylonjs/core/Maths/math.vector";
+import { Bone } from "@babylonjs/core/Bones/bone";
+import { Skeleton } from "@babylonjs/core/Bones/skeleton";
+import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder";
@@ -290,5 +292,193 @@ describe("rendering/shamash/casters", () => {
 		expect(Array.from(spheres).filter((_, index) => index % 4 !== 3)).toEqual([10, 7, 0, 0, 27, 0, 0, 7, 30]);
 
 		otherCasters.dispose();
+	});
+
+	test("should keep what doesn't move side by side, and nothing else", async () => {
+		const casters = new ShamashCasters(scene, onChange, () => true);
+		const meshes = Array.from({ length: 40 }, (_, index) => {
+			const mesh = CreateBox(`mesh-${index}`, { size: 4 }, scene);
+			mesh.position.set(index * 10, 0, 0);
+			return mesh;
+		});
+
+		const getStill = () => {
+			const { casters: list, spheres } = casters.still;
+			return list.flatMap((caster, place) => (caster ? [`${caster.mesh.name} at ${spheres[place * 4]}`] : [])).sort();
+		};
+		const getExpected = (moving: number[], hidden: number[]) =>
+			meshes.flatMap((mesh, index) => (moving.includes(index) || hidden.includes(index) ? [] : [`${mesh.name} at ${mesh.position.x}`])).sort();
+
+		await waitNewMeshes();
+		update(casters, 40);
+		expect(getStill()).toEqual(getExpected([], []));
+
+		meshes[3].position.x += 1;
+		meshes[7].position.x += 1;
+		meshes[9].isVisible = false;
+		update(casters, 8);
+		expect(getStill()).toEqual(getExpected([3, 7], [9]));
+
+		meshes[9].isVisible = true;
+		meshes[12].dispose();
+		update(casters, 40);
+		expect(getStill()).toEqual(getExpected([], [12]));
+
+		casters.dispose();
+	});
+
+	test("should stop drawing something that moves as soon as it is hidden", () => {
+		const mesh = CreateBox("mesh", { size: 10 }, scene);
+
+		const casters = new ShamashCasters(scene, onChange, () => true);
+		update(casters, 10);
+
+		mesh.position.x += 1;
+		update(casters, 1);
+		expect(casters.moving.length).toBe(1);
+
+		mesh.isVisible = false;
+		update(casters, 1);
+		expect(casters.moving.length).toBe(0);
+		expect(casters.still.casters.filter(Boolean).length).toBe(0);
+
+		mesh.isVisible = true;
+		update(casters, 8);
+		expect(casters.meshes).toEqual([mesh]);
+
+		casters.dispose();
+	});
+
+	test("should follow the matrix given to a mesh that is frozen", () => {
+		const mesh = CreateBox("mesh", { size: 10 }, scene);
+		mesh.freezeWorldMatrix();
+
+		const casters = new ShamashCasters(scene, onChange, () => true);
+		update(casters, 40);
+		expect(casters.moving.length).toBe(0);
+
+		// Nothing tells about it.
+		mesh.freezeWorldMatrix(Matrix.Translation(25, 0, 0));
+		update(casters, 8);
+		expect(casters.moving.map((caster) => caster.spheres[0])).toEqual([25]);
+
+		update(casters, 40);
+		expect(casters.moving.length).toBe(0);
+		expect(casters.still.spheres[0]).toBe(25);
+
+		casters.dispose();
+	});
+
+	test("should follow the thin instances that move, and not those that are too many", () => {
+		const thin = CreateBox("thin", { size: 10 }, scene);
+		const matrices = new Float32Array(16 * 3);
+		[10, 20, 30].forEach((x, index) => Matrix.Translation(x, 0, 0).copyToArray(matrices, index * 16));
+		thin.thinInstanceSetBuffer("matrix", matrices, 16, false);
+
+		const casters = new ShamashCasters(scene, onChange, () => true);
+		update(casters, 10);
+		expect(casters.moving.length).toBe(0);
+
+		const getPositions = () => Array.from(casters.all[0].spheres).filter((_, index) => index % 4 === 0);
+		expect(getPositions()).toEqual([10, 20, 30]);
+
+		// Written in place, each frame.
+		for (let i = 1; i <= 20; ++i) {
+			matrices[16 + 12] = 20 + i;
+			update(casters, 1);
+		}
+		expect(casters.moving.map((caster) => caster.mesh)).toEqual([thin]);
+		expect(getPositions()).toEqual([10, 40, 30]);
+
+		thin.thinInstanceSetBuffer("matrix", new Float32Array(16 * 5000), 16, false);
+		update(casters, 10);
+		expect(casters.meshes).toEqual([]);
+
+		casters.dispose();
+	});
+
+	test("should notice what is hidden in the biggest scenes as fast as in the others", () => {
+		const source = CreateBox("source", { size: 1 }, scene);
+		const instances = Array.from({ length: 3000 }, (_, index) => {
+			const instance = source.createInstance(`instance-${index}`);
+			instance.position.x = index;
+			return instance;
+		});
+
+		const casters = new ShamashCasters(scene, onChange, () => true);
+		update(casters, 1);
+		expect(casters.meshesCount).toBe(3001);
+
+		[4, 1500, 2990].forEach((index) => (instances[index].isVisible = false));
+		update(casters, 8);
+		expect(casters.meshesCount).toBe(2998);
+
+		casters.dispose();
+	});
+
+	describe("skeletons", () => {
+		const createCharacter = (partsCount: number) => {
+			const skeleton = new Skeleton("skeleton", "skeleton", scene);
+			const root = new Bone("root", skeleton, null, Matrix.Identity());
+			const hand = new Bone("hand", skeleton, root, Matrix.Translation(0, 100, 0));
+
+			const parts = Array.from({ length: partsCount }, (_, index) => {
+				const part = CreateBox(`part-${index}`, { size: 100 }, scene);
+				part.skeleton = skeleton;
+				return part;
+			});
+
+			return { skeleton, hand, parts };
+		};
+
+		test("should surround the bones, wherever they are", () => {
+			const { hand, parts } = createCharacter(2);
+			parts[1].position.x = 1000;
+
+			const casters = new ShamashCasters(scene, onChange, () => true);
+			update(casters, 40);
+
+			const [first, second] = casters.all;
+			expect(first.isDeformed).toBe(true);
+			expect(Array.from(first.spheres.slice(0, 3))).toEqual([0, 50, 0]);
+			expect(Array.from(second.spheres.slice(0, 3))).toEqual([1000, 50, 0]);
+
+			// Far out of the bounding box of the meshes, which is the one of the bind pose.
+			for (let i = 0; i < 20; ++i) {
+				hand.setPosition(new Vector3(0, 100, i * 100));
+				update(casters, 1);
+				casters.moving.forEach((caster) => casters.refine(caster));
+			}
+
+			expect(casters.moving.map((caster) => caster.mesh)).toEqual(expect.arrayContaining(parts));
+			for (const caster of [first, second]) {
+				const [, y, z, radius] = caster.spheres;
+				expect(Math.hypot(y, z)).toBeLessThan(radius);
+				expect(Math.hypot(y - 100, z - 1900)).toBeLessThan(radius);
+			}
+
+			update(casters, 60);
+			expect(casters.moving.length).toBe(0);
+
+			casters.dispose();
+		});
+
+		test("should be read once per frame, whatever the number of meshes that share them", () => {
+			const { skeleton, hand } = createCharacter(5);
+
+			const casters = new ShamashCasters(scene, onChange, () => true);
+			update(casters, 40);
+
+			hand.setPosition(new Vector3(0, 100, 50));
+			update(casters, 8);
+			expect(casters.moving.length).toBe(5);
+
+			const read = vi.spyOn(skeleton, "getTransformMatrices");
+			update(casters, 1);
+			casters.moving.forEach((caster) => casters.refine(caster));
+			expect(read).toHaveBeenCalledOnce();
+
+			casters.dispose();
+		});
 	});
 });
