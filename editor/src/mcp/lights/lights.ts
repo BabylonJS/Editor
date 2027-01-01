@@ -1,4 +1,5 @@
 import { Scene, Node, Light, ShadowGenerator, CascadedShadowGenerator, IShadowLight, DirectionalLight, SpotLight, PointLight } from "babylonjs";
+import { setShamashLightConfiguration } from "babylonjs-editor-tools";
 
 import { isClusteredLight } from "../../tools/light/cluster";
 import { isGaussianSplattingMesh, isGaussianSplattingPartProxyMesh, isLight } from "../../tools/guards/nodes";
@@ -78,6 +79,26 @@ export function createLight(scene: Scene, data: any, options: IMCPActionOptions)
 }
 
 /**
+ * Enables/disables the shadows of a light that is in the ClusteredLightContainer, which draws the shadows of all its lights by itself.
+ */
+function setClusteredLightShadows(light: Light, data: any, options: IMCPActionOptions): any {
+	if (data.enabled && data.generatorType === "cascaded") {
+		throw new Error(`Light "${light.name}" is in the clustered light container: a CascadedShadowGenerator can only be created on a directional light.`);
+	}
+
+	setShamashLightConfiguration(light as any, {
+		generateShadows: data.enabled,
+		...(data.mapSize !== undefined && { resolution: data.mapSize }),
+		...(data.darkness !== undefined && { darkness: data.darkness }),
+	});
+
+	options.editor.layout.inspector.setEditedObject(light);
+	options.editor.layout.inspector.forceUpdate();
+
+	return toNodeSummary(light);
+}
+
+/**
  * Enables/disables a shadow generator on a light and configures it.
  */
 export function setLightShadows(scene: Scene, data: any, options: IMCPActionOptions): any {
@@ -87,8 +108,8 @@ export function setLightShadows(scene: Scene, data: any, options: IMCPActionOpti
 		throw new Error(`Node "${node.name}" is not a light.`);
 	}
 
-	if (data.enabled && isClusteredLight(node, options.editor)) {
-		throw new Error(`Light "${node.name}" is in the clustered light container, whose lights can't cast shadows. Call \`remove_light_from_clustered_container\` first.`);
+	if (isClusteredLight(node, options.editor)) {
+		return setClusteredLightShadows(node, data, options);
 	}
 
 	const light = node as IShadowLight;
@@ -149,13 +170,17 @@ export function setLightShadows(scene: Scene, data: any, options: IMCPActionOpti
 
 /**
  * Removes the shadow generator (if any) from a light, so it stops casting shadows.
- * After this, a non-shadow light can be moved into the ClusteredLightContainer for performance.
+ * After this, the light can be moved into the ClusteredLightContainer for performance.
  */
 export function removeLightShadows(scene: Scene, data: any, options: IMCPActionOptions): any {
 	const node = resolveNode({ scene, nodeId: data.nodeId, nodeName: data.nodeName });
 
 	if (!isLight(node)) {
 		throw new Error(`Node "${node.name}" is not a light.`);
+	}
+
+	if (isClusteredLight(node, options.editor)) {
+		return setClusteredLightShadows(node, { enabled: false }, options);
 	}
 
 	const light = node as IShadowLight;
@@ -187,7 +212,7 @@ export function createClusteredLightContainer(_scene: Scene, _data: any, options
 }
 
 /**
- * Moves a non-shadow light into the scene's ClusteredLightContainer.
+ * Moves a light that has no shadow generator into the scene's ClusteredLightContainer.
  */
 export function addLightToClusteredContainer(scene: Scene, data: any, options: IMCPActionOptions): any {
 	const node = resolveNode({ scene, nodeId: data.nodeId, nodeName: data.nodeName });
@@ -199,7 +224,10 @@ export function addLightToClusteredContainer(scene: Scene, data: any, options: I
 	const light = node as Light;
 
 	if (light.getShadowGenerator()) {
-		throw new Error(`Light "${light.name}" casts shadows and cannot be added to the clustered light container.`);
+		throw new Error(
+			`Light "${light.name}" has a shadow generator and cannot be added to the clustered light container. ` +
+				`Call \`remove_light_shadows\` first, then \`set_light_shadows\` once the light is in the container.`
+		);
 	}
 
 	if (light instanceof DirectionalLight || light instanceof SpotLight) {

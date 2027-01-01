@@ -9,7 +9,18 @@ import { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator";
 import { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
 
-import { isCascadedShadowGenerator, isShadowGenerator, isClusteredLightContainer, isDirectionalLight, isHemisphericLight, isPointLight, isSpotLight } from "../../tools/guards";
+import { ShamashShadows } from "../shamash/shadows";
+
+import {
+	isCascadedShadowGenerator,
+	isShadowGenerator,
+	isClusteredLightContainer,
+	isDirectionalLight,
+	isHemisphericLight,
+	isPointLight,
+	isShamash,
+	isSpotLight,
+} from "../../tools/guards";
 
 import {
 	IVolumetricLightConfiguration,
@@ -179,6 +190,11 @@ export interface IVolumetricLightSelection {
 		kind: VolumetricShadowKind;
 		packed: boolean;
 	} | null;
+	/**
+	 * Defines the shadows of the clustered light container that occlude its lights, which are all in "unshadowed": all these
+	 * shadows are in the same texture, so they don't take any slot.
+	 */
+	shamash: ShamashShadows | null;
 	stats: IVolumetricLightingStats;
 }
 
@@ -269,6 +285,21 @@ export function getAllVolumetricCandidateLights(scene: Scene): { light: Light; i
 	});
 
 	return result;
+}
+
+/**
+ * Returns the shadows of the clustered light container of the scene that occlude the light shafts of its lights, or null when it
+ * generates none or when they are only used by the surfaces of the scene.
+ * @param scene defines the reference to the scene to get its clustered light container.
+ */
+export function getVolumetricShamashShadows(scene: Scene): ShamashShadows | null {
+	for (const light of scene.lights) {
+		if (isShamash(light) && light.volumetricShadows) {
+			return light.volumetricShadows;
+		}
+	}
+
+	return null;
 }
 
 /**
@@ -531,6 +562,9 @@ export function selectVolumetricLights(
 
 	let csm: IVolumetricLightSelection["csm"] = null;
 
+	const shamash = getVolumetricShamashShadows(scene);
+	const shamashLights = new Set<Light>();
+
 	candidates.forEach((candidate) => {
 		const { light, config } = candidate;
 
@@ -541,7 +575,12 @@ export function selectVolumetricLights(
 		}
 
 		if (candidate.isClustered) {
-			unshadowedReasons.set(light.uniqueId, "clustered lighting doesn't support shadow maps.");
+			if (shamash?.hasLight(light)) {
+				shamashLights.add(light);
+			} else {
+				unshadowedReasons.set(light.uniqueId, "the light doesn't generate shadows in its clustered light container, or they are not used by the volumetric lighting.");
+			}
+
 			unshadowedCandidates.push(candidate);
 			return;
 		}
@@ -687,6 +726,16 @@ export function selectVolumetricLights(
 	}
 
 	unshadowed.forEach((candidate) => {
+		if (shamashLights.has(candidate.light)) {
+			stats.shadowedCount++;
+			stats.perLight.set(candidate.light.uniqueId, {
+				state: "shadowed",
+				slot: -1,
+				reason: "Casting volumetric shadows using the shadows it generates in its clustered light container.",
+			});
+			return;
+		}
+
 		stats.unshadowedCount++;
 
 		// Every light of this tier is occluded with the depth buffer instead of a shadow map when it asked
@@ -702,7 +751,7 @@ export function selectVolumetricLights(
 		stats.perLight.set(candidate.light.uniqueId, { state: "dropped", slot: -1, reason });
 	});
 
-	return { shadowed, unshadowed, directionalCount: directional.length, csm, stats };
+	return { shadowed, unshadowed, directionalCount: directional.length, csm, shamash, stats };
 }
 
 /**
@@ -775,6 +824,7 @@ export function computeVolumetricShapeKey(
 		selection.directionalCount,
 		slots,
 		csm,
+		selection.shamash ? 1 : 0,
 	].join(",");
 }
 

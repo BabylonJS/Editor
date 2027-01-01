@@ -1,8 +1,11 @@
 import { Scene } from "@babylonjs/core/scene";
-import { ClusteredLightContainer } from "@babylonjs/core/Lights/Clustered/clusteredLightContainer";
 
-export function configureLights(scene: Scene, clusteredLightContainer?: ClusteredLightContainer) {
-	clusteredLightContainer ??= new ClusteredLightContainer("Clustered Light Container", [], scene);
+import { Shamash } from "../rendering/shamash/shamash";
+import { getShamashResolutionScale, normalizeShamashConfiguration } from "../rendering/shamash/types";
+
+export function configureLights(scene: Scene, clusteredLightContainer?: Shamash) {
+	clusteredLightContainer ??= new Shamash("Clustered Light Container", [], scene);
+	clusteredLightContainer.shadowsResolutionScale = getShamashResolutionScale(scene.loadingShadowsQuality);
 
 	const clusteredLight = scene.metadata?.clusteredLight;
 	if (clusteredLight) {
@@ -11,6 +14,12 @@ export function configureLights(scene: Scene, clusteredLightContainer?: Clustere
 			clusteredLightContainer.verticalTiles = clusteredLight.verticalTiles;
 			clusteredLightContainer.depthSlices = clusteredLight.depthSlices;
 			clusteredLightContainer.maxRange = clusteredLight.maxRange;
+
+			// Scenes saved before these features don't have them.
+			clusteredLightContainer.lightCutoff = clusteredLight.lightCutoff ?? 0;
+			if (clusteredLight.shadows) {
+				Object.assign(clusteredLightContainer.shadowsConfiguration, normalizeShamashConfiguration(clusteredLight.shadows));
+			}
 		}
 
 		clusteredLight.lights.forEach((lightId) => {

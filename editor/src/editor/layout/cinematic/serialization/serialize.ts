@@ -1,11 +1,6 @@
 import { Animation, Color3, Color4, Matrix, Quaternion, Vector2, Vector3 } from "babylonjs";
 import { ICinematic, ICinematicKey, ICinematicKeyCut, ICinematicTrack, isCinematicKey, getAnimationTypeForObject } from "babylonjs-editor-tools";
 
-import { getInspectorPropertyValue } from "../../../../tools/property";
-
-import { getVLSPostProcess } from "../../../rendering/vls";
-import { getDefaultRenderingPipeline } from "../../../rendering/default-pipeline";
-
 export function serializeCinematic(cinematic: ICinematic): ICinematic {
 	return {
 		name: cinematic.name,
@@ -19,19 +14,10 @@ export function serializeCinematic(cinematic: ICinematic): ICinematic {
 }
 
 export function serializeCinematicTrack(track: ICinematicTrack): ICinematicTrack {
-	let animationType: number | null = null;
-
-	let node = track.node;
-	if (track.defaultRenderingPipeline) {
-		node = getDefaultRenderingPipeline();
-	} else if (track.volumetricLightScattering) {
-		node = getVLSPostProcess();
-	}
-
-	if (node && track.propertyPath) {
-		const value = getInspectorPropertyValue(node, track.propertyPath);
-		animationType = getAnimationTypeForObject(value);
-	}
+	// The type is the one of the keys, not of the animated property: it may not be available, like a post-process the
+	// active camera doesn't have, and the keys would be lost.
+	const firstKey = track.keyFrameAnimations?.[0];
+	const animationType = firstKey ? getAnimationTypeForObject(isCinematicKey(firstKey) ? firstKey.value : firstKey.key1.value) : null;
 
 	return {
 		node: track.node?.id,
@@ -76,7 +62,7 @@ export function serializeCinematicTrack(track: ICinematicTrack): ICinematicTrack
 			return result;
 		}),
 
-		keyFrameAnimations: animationType === null ? undefined : serializeKeyFrameAnimations(track.keyFrameAnimations ?? [], animationType),
+		keyFrameAnimations: track.keyFrameAnimations ? serializeKeyFrameAnimations(track.keyFrameAnimations, animationType ?? Animation.ANIMATIONTYPE_FLOAT) : undefined,
 	};
 }
 

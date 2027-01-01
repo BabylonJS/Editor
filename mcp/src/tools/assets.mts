@@ -14,7 +14,7 @@ export function registerAssetTools(server: McpServer): void {
 				"List the project's assets, optionally filtered by `type` and/or `folder`. Each entry reports `hasPreview` indicating whether the containing folder has an `editor_preview` image. " +
 				"Always check existing assets BEFORE downloading from the marketplace — reuse what is already in the project when it fits the request.",
 			inputSchema: z.object({
-				type: z.enum(["texture", "cube-texture", "mesh", "sound", "material", "particle", "json", "navmesh"]).optional().describe("Filter by asset type."),
+				type: z.enum(["texture", "cube-texture", "mesh", "sound", "material", "particle", "json", "navmesh", "cinematic"]).optional().describe("Filter by asset type."),
 				folder: z.string().optional().describe("Project-relative folder to list. Defaults to the whole assets tree."),
 			}),
 			annotations: { readOnlyHint: true },

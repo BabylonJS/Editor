@@ -78,7 +78,7 @@ export function registerNodeTools(server: McpServer): void {
 			description:
 				"Move nodes in the hierarchy, like dragging them in the editor's graph. Pass `parentId`/`parentName` to set the new parent, or omit both to move them to the scene root. " +
 				"Use `nodeIds` to move several nodes at once: the user undoes it in a single Ctrl+Z, so prefer it to `execute_batch`, for example to group nodes under an `empty` from `create_primitive_mesh`. " +
-				"Also moves particle systems to another mesh (it becomes their emitter), and point/spot lights without shadows into the ClusteredLightContainer and out of it. " +
+				"Also moves particle systems to another mesh (it becomes their emitter), and point/spot lights without a shadow generator into the ClusteredLightContainer and out of it. " +
 				"A node can't move under itself or its descendants. Fails while the game plays.",
 			inputSchema: z.object({
 				nodeId: z.string().optional().describe("Id of the node to move (preferred)."),

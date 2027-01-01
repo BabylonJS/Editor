@@ -128,6 +128,16 @@ export async function loadMeshes(editor: Editor, meshesFiles: string[], scene: S
 							options.loadResult.meshes.push(instance);
 						});
 
+						if (m.geometry) {
+							if (meshData?.geometryId) {
+								m.geometry.id = meshData.geometryId;
+							}
+
+							if (meshData?.geometryUniqueId) {
+								m.geometry.uniqueId = meshData.geometryUniqueId;
+							}
+						}
+
 						// Handle case the data is a collision mesh
 						if (data.isCollisionMesh) {
 							const collisionMesh = CollisionMesh.CreateFromSourceMesh(m, data.collisionMeshType);
@@ -169,15 +179,26 @@ export async function loadMeshes(editor: Editor, meshesFiles: string[], scene: S
 
 									configureSimultaneousLightsForMaterial(subMaterial);
 
-									const existingMaterial = scene.materials.find((material) => {
-										return material !== m.material && material.uniqueId === m.material!.uniqueId;
+									const existingMaterial = scene.materials.find((existing) => {
+										return existing !== subMaterial && existing.uniqueId === subMaterial.uniqueId;
 									});
 
 									if (existingMaterial) {
-										subMaterial.dispose(false, true);
+										subMaterial.dispose(false, false);
 										(m.material as MultiMaterial).subMaterials[index] = existingMaterial;
+									} else if (material && isNodeMaterial(subMaterial)) {
+										normalizeNodeMaterialUniqueIds(subMaterial, material);
 									}
 								});
+
+								const existingMultiMaterial = scene.multiMaterials.find((existing) => {
+									return existing !== m.material && existing.uniqueId === m.material!.uniqueId;
+								});
+
+								if (existingMultiMaterial) {
+									m.material.dispose(false, false, false);
+									m.material = existingMultiMaterial;
+								}
 							} else {
 								configureSimultaneousLightsForMaterial(m.material);
 
@@ -188,19 +209,9 @@ export async function loadMeshes(editor: Editor, meshesFiles: string[], scene: S
 								if (existingMaterial) {
 									m.material.dispose(false, false);
 									m.material = existingMaterial;
-								} else if (isNodeMaterial(m.material)) {
+								} else if (material && isNodeMaterial(m.material)) {
 									normalizeNodeMaterialUniqueIds(m.material, material);
 								}
-							}
-						}
-
-						if (m.geometry) {
-							if (meshData?.geometryId) {
-								m.geometry.id = meshData.geometryId;
-							}
-
-							if (meshData?.geometryUniqueId) {
-								m.geometry.uniqueId = meshData.geometryUniqueId;
 							}
 						}
 					});

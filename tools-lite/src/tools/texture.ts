@@ -28,7 +28,11 @@ export function isUsingKtx2CompressedTextures() {
  * @internal
  */
 export function _getKtx2TextureName(name: string) {
-	return `${name.substring(0, name.lastIndexOf("."))}.ktx2`;
+	const queryIndex = name.search(/[?#]/);
+	const cleanName = queryIndex === -1 ? name : name.substring(0, queryIndex);
+	const suffix = queryIndex === -1 ? "" : name.substring(queryIndex);
+
+	return `${cleanName.substring(0, cleanName.lastIndexOf("."))}.ktx2${suffix}`;
 }
 
 /**

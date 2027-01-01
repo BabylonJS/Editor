@@ -1,6 +1,8 @@
 import { ShaderStore } from "@babylonjs/core/Engines/shaderStore";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage";
 
+import { shamashFunctions } from "../shamash/shadow-functions";
+
 import { getVolumetricLightingShadersWGSL } from "./shaders-wgsl";
 
 import { maxVolumetricShadowSlots } from "./types";
@@ -452,6 +454,13 @@ uniform vec4 volPassParams;
 		uniform highp sampler2DArray volCsmSampler;
 	#endif
 #endif
+
+#ifdef SHAMASH
+	uniform highp sampler2D volShamashLights;
+	uniform highp sampler2DArrayShadow volShamashAtlas;
+	uniform vec4 volShamashInfo;
+#endif
+${shamashFunctions}
 
 // Values shared by every function of the pass, computed once per pixel. Every position the raymarching
 // manipulates is relative to the camera, which keeps the precision of the lights far from the origin.
@@ -1037,16 +1046,27 @@ ${globalSlotContributions.join("")}
 
 		vec4 diffuse = volLightDiffuse[index];
 
+		#ifdef SHAMASH
+			// Over 1, "falloff.z" carries the index of this light in its clustered light container, which knows its shadows.
+			int shamashIndex = int(falloff.z + 0.5) - 2;
+		#endif
+
 		#ifdef VOL_SCREEN_SHADOWS
 			// "falloff.z" carries whether this light asked to be occluded by the geometry.
-			bool occluded = falloff.z > 0.5;
+			bool occluded = falloff.z > 0.5 && falloff.z < 1.5;
 			vec4 lightClip = volClipOrigin + volViewProjection * vec4(data.xyz, 0.0);
 			float lightDepth = dot(data.xyz, volCameraForward);
 		#endif
 
 		${buildLocalLightIntegration(
 			"float(index)",
-			`#ifdef VOL_SCREEN_SHADOWS
+			`#ifdef SHAMASH
+					if (shamashIndex >= 0) {
+						float shadow = getShamashLight(volShamashLights, volShamashAtlas, volShamashInfo.xyz, shamashIndex, position - data.xyz, vec3(0.0));
+						contribution *= mix(1.0, shadow, falloff.w);
+					}
+				#endif
+				#ifdef VOL_SCREEN_SHADOWS
 					if (occluded) {
 						contribution *= volScreenShadowToLight(t, lightClip, lightDepth, distanceToLight);
 					}

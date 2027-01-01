@@ -1,5 +1,5 @@
 import { Color3, Light } from "babylonjs";
-import { IVolumetricLightConfiguration, ensureVolumetricLightConfiguration } from "babylonjs-editor-tools";
+import { IVolumetricLightConfiguration, ensureVolumetricLightConfiguration, getShamashLightConfiguration } from "babylonjs-editor-tools";
 
 import { Editor } from "../../editor/main";
 
@@ -9,6 +9,7 @@ import { isDirectionalLight, isHemisphericLight } from "../guards/nodes";
 import { getVolumetricLightingRenderingPipeline, markVolumetricLightsDirty } from "../../editor/rendering/volumetric-lighting";
 
 import { isClusteredLight } from "./cluster";
+import { getShamashContainer } from "./shamash";
 
 /**
  * Returns wether or not the given light can take part in the volumetric lighting.
@@ -109,10 +110,20 @@ export function getVolumetricLightColorObject(light: Light): { color: Color3 } {
 }
 
 /**
+ * Returns wether or not the light shafts of the given light are occluded by the shadows it generates in its clustered light container.
+ * @param light defines the reference to the light to check.
+ * @param editor defines the reference to the editor.
+ */
+function isOccludedByShamash(light: Light, editor: Editor): boolean {
+	const configuration = getShamashContainer(editor.layout.preview.scene)?.shadowsConfiguration;
+	return !!configuration?.enabled && configuration.volumetricShadows && isClusteredLight(light, editor) && !!getShamashLightConfiguration(light as any)?.generateShadows;
+}
+
+/**
  * Returns how the light shafts of the given light are occluded by the geometry of the scene, and explains it.
  *
- * A light that renders a shadow map is occluded by it, which is exact. Any other light, including every light
- * of a clustered light container, falls back on the depth buffer of the scene, which is an approximation but
+ * A light that renders a shadow map is occluded by it, which is exact, and so is a light that generates shadows in its
+ * clustered light container. Any other light falls back on the depth buffer of the scene, which is an approximation but
  * is what stops its shafts from showing through the walls that stand between it and the camera.
  * @param light defines the reference to the light to check.
  * @param editor defines the reference to the editor.
@@ -120,6 +131,13 @@ export function getVolumetricLightColorObject(light: Light): { color: Color3 } {
 export function getVolumetricLightOcclusionMode(light: Light, editor: Editor): { usesShadowMap: boolean; reason: string } {
 	const scene = editor.layout.preview.scene;
 	const pipeline = getVolumetricLightingRenderingPipeline();
+
+	if (scene.shadowsEnabled && isOccludedByShamash(light, editor)) {
+		return {
+			usesShadowMap: true,
+			reason: "Occluded using the shadows the light generates in its clustered light container.",
+		};
+	}
 
 	if (pipeline && !pipeline.configuration.screenSpaceShadows) {
 		const generator = light.getShadowGenerator(scene.activeCamera) ?? light.getShadowGenerator();
@@ -143,7 +161,7 @@ export function getVolumetricLightOcclusionMode(light: Light, editor: Editor): {
 	if (isClusteredLight(light, editor)) {
 		return {
 			usesShadowMap: false,
-			reason: "Occluded using the depth buffer of the scene: clustered lighting doesn't support shadow maps.",
+			reason: 'Occluded using the depth buffer of the scene. Enable "Generates Shadows" on this light, and "Occlude Volumetric Lighting" in the "Shamash" section of the scene, to use its shadows instead, which is more accurate.',
 		};
 	}
 

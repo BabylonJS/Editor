@@ -5,7 +5,8 @@ import { Component, ReactNode } from "react";
 import { FaLink } from "react-icons/fa6";
 import { AiOutlinePlus } from "react-icons/ai";
 
-import { AbstractMesh, InstancedMesh, Material, MorphTarget, MultiMaterial, Node, Observer, PBRMaterial, StandardMaterial, NodeMaterial, Sprite } from "babylonjs";
+import { isShamashShadowCaster, setShamashShadowCaster } from "babylonjs-editor-tools";
+import { AbstractMesh, InstancedMesh, Light, Material, MorphTarget, MultiMaterial, Node, Observer, PBRMaterial, StandardMaterial, NodeMaterial, Sprite } from "babylonjs";
 import { SkyMaterial, GridMaterial, NormalMaterial, WaterMaterial, LavaMaterial, TriPlanarMaterial, CellMaterial, FireMaterial, GradientMaterial } from "babylonjs-materials";
 
 import { CollisionMesh } from "../../../nodes/collision";
@@ -27,10 +28,11 @@ import { getMaterialCommands, getMaterialsLibraryCommands } from "../../../dialo
 
 import { registerUndoRedo } from "../../../../tools/undoredo";
 import { waitNextAnimationFrame } from "../../../../tools/tools";
+import { getShamashContainer } from "../../../../tools/light/shamash";
 import { onNodeModifiedObservable } from "../../../../tools/observables";
 import { updateIblShadowsRenderPipeline } from "../../../../tools/light/ibl";
-import { isAbstractMesh, isGaussianSplattingPartProxyMesh, isInstancedMesh, isMesh } from "../../../../tools/guards/nodes";
 import { updateAllLights, updateLightShadowMapRefreshRate, updatePointLightShadowMapRenderListPredicate } from "../../../../tools/light/shadows";
+import { isAbstractMesh, isClusteredLightContainer, isGaussianSplattingPartProxyMesh, isInstancedMesh, isMesh } from "../../../../tools/guards/nodes";
 
 import { applyMaterialAssetToObject } from "../../preview/import/material";
 
@@ -95,9 +97,13 @@ export class EditorMeshInspector extends Component<IEditorInspectorImplementatio
 			dragOver: false,
 		};
 
-		this._castShadows = props.object.getScene().lights.some((light) => {
+		this._castShadows = this._getLightsWithRenderList().some((light) => {
 			return light.getShadowGenerator()?.getShadowMap()?.renderList?.includes(props.object);
 		});
+
+		if (getShamashContainer(props.object.getScene())?.shadows) {
+			this._castShadows ||= isShamashShadowCaster(props.object as any);
+		}
 	}
 
 	public render(): ReactNode {
@@ -229,8 +235,6 @@ export class EditorMeshInspector extends Component<IEditorInspectorImplementatio
 				this.props.editor.layout.inspector.forceUpdate();
 			}
 		});
-
-		this.props.editor.layout.preview.selectionOutlineLayer.addSelection(this.props.object);
 	}
 
 	public componentWillUnmount(): void {
@@ -241,8 +245,6 @@ export class EditorMeshInspector extends Component<IEditorInspectorImplementatio
 		if (this._gizmoObserver) {
 			onGizmoNodeChangedObservable.remove(this._gizmoObserver);
 		}
-
-		this.props.editor.layout.preview.selectionOutlineLayer.clearSelection();
 	}
 
 	private _handleTransformsUpdated(): void {
@@ -449,14 +451,22 @@ export class EditorMeshInspector extends Component<IEditorInspectorImplementatio
 		);
 	}
 
-	private _handleCastShadowsChanged(enabled: boolean): void {
-		const lightsWithShadows = this.props.object.getScene().lights.filter((light) => {
-			return light.getShadowGenerator()?.getShadowMap()?.renderList;
+	private _getLightsWithRenderList(): Light[] {
+		// The clustered light container finds the meshes that cast shadows by itself. @see setShamashShadowCaster
+		return this.props.object.getScene().lights.filter((light) => {
+			return !isClusteredLightContainer(light) && light.getShadowGenerator()?.getShadowMap()?.renderList;
 		});
+	}
+
+	private _handleCastShadowsChanged(enabled: boolean): void {
+		const lightsWithShadows = this._getLightsWithRenderList();
+		const wasShamashShadowCaster = isShamashShadowCaster(this.props.object as any);
 
 		registerUndoRedo({
 			executeRedo: true,
 			undo: () => {
+				setShamashShadowCaster(this.props.object as any, wasShamashShadowCaster);
+
 				lightsWithShadows.forEach((light) => {
 					if (enabled) {
 						const index = light.getShadowGenerator()?.getShadowMap()?.renderList?.indexOf(this.props.object);
@@ -472,6 +482,8 @@ export class EditorMeshInspector extends Component<IEditorInspectorImplementatio
 				});
 			},
 			redo: () => {
+				setShamashShadowCaster(this.props.object as any, enabled);
+
 				lightsWithShadows.forEach((light) => {
 					if (enabled && !isGaussianSplattingPartProxyMesh(this.props.object)) {
 						light.getShadowGenerator()?.getShadowMap()?.renderList?.push(this.props.object);

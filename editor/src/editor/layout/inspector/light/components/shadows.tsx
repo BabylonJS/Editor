@@ -4,6 +4,7 @@ import { Component, PropsWithChildren, ReactNode } from "react";
 import { CascadedShadowGenerator, DirectionalLight, IShadowGenerator, IShadowLight, RenderTargetTexture, ShadowGenerator } from "babylonjs";
 
 import { waitNextAnimationFrame } from "../../../../../tools/tools";
+import { isShamashAvailable } from "../../../../../tools/light/shamash";
 import { getPowerOfTwoSizesUntil } from "../../../../../tools/maths/scalar";
 import { isCascadedShadowGenerator, isShadowGenerator } from "../../../../../tools/guards/shadows";
 import { isDirectionalLight, isGaussianSplattingMesh, isPointLight } from "../../../../../tools/guards/nodes";
@@ -15,6 +16,8 @@ import { EditorInspectorNumberField } from "../../fields/number";
 import { EditorInspectorSwitchField } from "../../fields/switch";
 import { EditorInspectorSectionField } from "../../fields/section";
 import { EditorInspectorListField, IEditorInspectorListFieldItem } from "../../fields/list";
+
+import { EditorLightShamashInspector } from "./shamash";
 
 export interface IEditorLightShadowsInspectorProps extends PropsWithChildren {
 	editor: Editor;
@@ -57,12 +60,8 @@ export class EditorLightShadowsInspector extends Component<IEditorLightShadowsIn
 	}
 
 	public render(): ReactNode {
-		if (this.props.editor.layout.preview.clusteredLightContainer.lights.includes(this.props.light)) {
-			return (
-				<EditorInspectorSectionField title="Shadows">
-					<div className="text-center text-muted-foreground">Shadows are not supported for lights in a clustered light container.</div>
-				</EditorInspectorSectionField>
-			);
+		if (isShamashAvailable(this.props.light)) {
+			return <EditorLightShamashInspector light={this.props.light} />;
 		}
 
 		return (

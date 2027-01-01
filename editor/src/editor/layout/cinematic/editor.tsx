@@ -24,6 +24,7 @@ import { Editor } from "../../main";
 
 import { TooltipProvider } from "../../../ui/shadcn/ui/tooltip";
 
+import { isDomTextInputFocused } from "../../../tools/dom";
 import { saveSingleFileDialog } from "../../../tools/dialog";
 import { onRedoObservable, onUndoObservable } from "../../../tools/undoredo";
 import { updateLightShadowMapRefreshRate } from "../../../tools/light/shadows";
@@ -220,7 +221,7 @@ export class CinematicEditor extends Component<ICinematicEditorProps, ICinematic
 		window.addEventListener(
 			"keydown",
 			(this._keydownListener = (event) => {
-				if (event.key === " ") {
+				if (event.key === " " && !isDomTextInputFocused()) {
 					event.preventDefault();
 
 					if (this.state.playing && this._focused) {

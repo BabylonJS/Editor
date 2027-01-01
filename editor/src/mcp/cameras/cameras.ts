@@ -1,12 +1,12 @@
 import { Scene, Camera, Tools, UniversalCamera, Vector3 } from "babylonjs";
 
-import { isCamera } from "../../tools/guards/nodes";
+import { isArcRotateCamera, isCamera } from "../../tools/guards/nodes";
 import { UniqueNumber } from "../../tools/tools";
 
 import { addFreeCamera, addArcRotateCamera } from "../../project/add/camera";
 
 import { IMCPActionOptions } from "../action";
-import { resolveNode, toNodeSummary, toVector3 } from "../tools/resolve";
+import { deepSet, resolveNode, toNodeSummary, toVector3 } from "../tools/resolve";
 
 /**
  * Creates a camera in the scene reusing the editor's "add" functions where available.
@@ -43,13 +43,21 @@ export function createCamera(scene: Scene, data: any, options: IMCPActionOptions
 		camera.name = data.name;
 	}
 
-	if (data.position && camera.position) {
+	if (data.position && isArcRotateCamera(camera)) {
+		// Its position is computed from its angles and radius: they must be updated too.
+		camera.setPosition(toVector3(data.position));
+	} else if (data.position && camera.position) {
 		camera.position.copyFrom(toVector3(data.position));
 	}
 
 	if (data.target && (camera as any).setTarget) {
 		(camera as any).setTarget(toVector3(data.target));
 	}
+
+	Object.entries(data.options ?? {}).forEach(([path, value]) => deepSet(camera, path, value));
+
+	// Updates the position of the arc-rotate cameras, for the summary.
+	camera.getViewMatrix(true);
 
 	options.editor.layout.inspector.forceUpdate();
 

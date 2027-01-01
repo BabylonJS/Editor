@@ -34,12 +34,11 @@ import {
 	Color4,
 	BoundingBox,
 	SelectionOutlineLayer,
-	ClusteredLightContainer,
 	Tools,
 	_GetAudioEngine,
 	GaussianSplattingCompoundMesh,
 } from "babylonjs";
-import { keepRenderingPipelinesOrdered } from "babylonjs-editor-tools";
+import { keepRenderingPipelinesOrdered, Shamash } from "babylonjs-editor-tools";
 
 import { SpinnerUIComponent } from "../../ui/spinner";
 
@@ -60,6 +59,8 @@ import { isNodeLocked } from "../../tools/node/metadata";
 import { registerUndoRedo } from "../../tools/undoredo";
 import { initializeHavok } from "../../tools/physics/init";
 import { initializeRecast } from "../../tools/recast/init";
+import { ShamashContainer } from "../../tools/light/shamash";
+import { fixGPUParticleSystems } from "../../tools/particles/gpu";
 import { isAnyParticleSystem } from "../../tools/guards/particles";
 import { saveSceneScreenshot } from "../../tools/scene/screenshot";
 import { onTextureAddedObservable } from "../../tools/observables";
@@ -68,7 +69,12 @@ import { getCameraFocusPositionFor } from "../../tools/camera/focus";
 import { ITweenConfiguration, Tween } from "../../tools/animation/tween";
 import { createSceneLink, getRootSceneLink } from "../../tools/scene/scene-link";
 import { UniqueNumber, waitNextAnimationFrame, waitUntil } from "../../tools/tools";
+import { enableGlowLayersCulling } from "../../tools/scene/optimizations/layers/glow";
+import { enableInstancesOptimization } from "../../tools/scene/optimizations/instances";
+import { enableOcclusionCulling } from "../../tools/scene/optimizations/occlusion/culling";
 import { isSprite, isSpriteManagerNode, isSpriteMapNode } from "../../tools/guards/sprites";
+import { enableSelectionOutlineCulling } from "../../tools/scene/optimizations/layers/outline";
+import { enableShadowMapsOptimization } from "../../tools/scene/optimizations/shadows/shadow-maps";
 import { checkProjectCachedCompressedTextures, initializeKtx2Decoder } from "../../tools/assets/ktx";
 import { defaultGizmoSnapPreferences, IGizmoSnapPreferences, roundGizmoSnapSteps } from "../../tools/scene/gizmo";
 import { isAbstractMesh, isAnyTransformNode, isCamera, isCollisionInstancedMesh, isCollisionMesh, isLight, isNode } from "../../tools/guards/nodes";
@@ -195,9 +201,9 @@ export class EditorPreview extends Component<IEditorPreviewProps, IEditorPreview
 	 */
 	public selectionOutlineLayer!: SelectionOutlineLayer;
 	/**
-	 * Defines the reference to the clustered lighting container.
+	 * Defines the reference to the clustered lighting container, whose lights can generate shadows.
 	 */
-	public clusteredLightContainer!: ClusteredLightContainer;
+	public clusteredLightContainer!: ShamashContainer;
 
 	/**
 	 * Defines the reference to the gaussian splatting compound mesh used to support z ordering of gaussian splatting meshes in the scene.
@@ -568,18 +574,26 @@ export class EditorPreview extends Component<IEditorPreviewProps, IEditorPreview
 		// as when they are all created at once. @see _switchToCameraById
 		keepRenderingPipelinesOrdered(this.scene as any);
 
+		fixGPUParticleSystems();
+
+		enableInstancesOptimization(this.scene);
+		enableShadowMapsOptimization(this.scene);
+		enableOcclusionCulling(this.scene);
+		enableGlowLayersCulling(this.scene);
+
 		this.camera = new EditorCamera("camera", Vector3.Zero(), this.scene);
 		this.camera.attachControl(true);
 
 		_GetAudioEngine(null).listener.attach(this.camera);
 
-		this.gizmo = new EditorPreviewGizmo(this.scene);
+		this.gizmo = new EditorPreviewGizmo(this.props.editor);
 		this.gizmo.setSnapPreferences(this.state.gizmoSnap);
 
 		this.selectionOutlineLayer = new SelectionOutlineLayer("selectionOutline", this.scene);
 		this.selectionOutlineLayer.outlineThickness = 4;
+		enableSelectionOutlineCulling(this.scene, this.selectionOutlineLayer);
 
-		this.clusteredLightContainer = new ClusteredLightContainer("Clustered Light Container", [], this.scene);
+		this.clusteredLightContainer = new Shamash("Clustered Light Container", [], this.scene as any) as any;
 		this.clusteredLightContainer.id = Tools.RandomId();
 		this.clusteredLightContainer.uniqueId = UniqueNumber.Get();
 

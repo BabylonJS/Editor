@@ -77,6 +77,23 @@ export interface _IFilesObjectStore {
 	data: string | ArrayBuffer | Blob;
 }
 
+/**
+ * Appends the manifest version as a query parameter when fetching from the network so stale CDN or browser
+ * HTTP caches cannot be written into IndexedDB under a newer manifest version.
+ */
+export function appendVersionToUrl(url: string, version: number | null): string {
+	if (version === null || /^(data|blob):/i.test(url)) {
+		return url;
+	}
+
+	const hashIndex = url.indexOf("#");
+	const baseUrl = hashIndex !== -1 ? url.slice(0, hashIndex) : url;
+	const hash = hashIndex !== -1 ? url.slice(hashIndex) : "";
+	const separator = baseUrl.includes("?") ? "&" : "?";
+
+	return `${baseUrl}${separator}v=${version}${hash}`;
+}
+
 export class Database {
 	/**
 	 * Gets a boolean indicating if scene must be saved in the database
@@ -168,7 +185,7 @@ export class Database {
 			throw new Error("Database is not available");
 		}
 
-		const data = await loadFileFromNetwork(url, "blob");
+		const data = await loadFileFromNetwork(appendVersionToUrl(url, this._manifestVersion), "blob");
 
 		await Promise.all([
 			putInIndexDB<_IFilesObjectStore>(this._database, "images", { url, data }),
@@ -238,7 +255,10 @@ export class Database {
 
 		let loadingPromise = this._loadFilePromises.get(key);
 		if (!loadingPromise) {
-			loadingPromise = this._loadFile(url, responseType, progressCallBack);
+			loadingPromise = this._loadFile(url, responseType, progressCallBack).catch((error) => {
+				this._loadFilePromises.delete(key);
+				throw error;
+			});
 			this._loadFilePromises.set(key, loadingPromise);
 		}
 
@@ -264,7 +284,7 @@ export class Database {
 			}
 		}
 
-		const data = await loadFileFromNetwork(url, responseType, progressCallBack);
+		const data = await loadFileFromNetwork(appendVersionToUrl(url, this._manifestVersion), responseType, progressCallBack);
 
 		await Promise.all([
 			putInIndexDB<_IFilesObjectStore>(this._database!, store, { url, data }),
@@ -282,7 +302,7 @@ export class Database {
 			throw new Error("Database is not available");
 		}
 
-		const data = await loadFileFromNetwork(url, useArrayBuffer ? "arraybuffer" : "text", progress);
+		const data = await loadFileFromNetwork(appendVersionToUrl(url, this._manifestVersion), useArrayBuffer ? "arraybuffer" : "text", progress);
 
 		await Promise.all([
 			putInIndexDB<_IFilesObjectStore>(this._database, "files", { url, data }),

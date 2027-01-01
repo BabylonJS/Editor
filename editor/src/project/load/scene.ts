@@ -17,6 +17,8 @@ import {
 	_GetAudioEngine,
 } from "babylonjs";
 
+import { normalizeShamashConfiguration } from "babylonjs-editor-tools";
+
 import { Editor } from "../../editor/main";
 
 import { SoundNode } from "../../editor/nodes/sound";
@@ -34,12 +36,13 @@ import { parseDefaultRenderingPipeline, defaultPipelineCameraConfigurations } fr
 import { iblShadowsRenderingPipelineCameraConfigurations, parseIblShadowsRenderingPipeline } from "../../editor/rendering/ibl-shadows";
 import { parseVolumetricLightingRenderingPipeline, setVolumetricLightingRenderingPipelineConfiguration } from "../../editor/rendering/volumetric-lighting";
 
+import { wait } from "../../tools/tools";
 import { createDirectoryIfNotExist } from "../../tools/fs";
 
 import { createSceneLink } from "../../tools/scene/scene-link";
 import { updateIblShadowsRenderPipeline } from "../../tools/light/ibl";
+import { warmUpAllSceneMaterials } from "../../tools/material/material";
 import { IAssetCache, loadSavedAssetsCache } from "../../tools/assets/cache";
-import { forceCompileAllSceneMaterials } from "../../tools/material/material";
 import { checkProjectCachedCompressedTextures } from "../../tools/assets/ktx";
 import { isAbstractMesh, isEditorCamera, isMesh } from "../../tools/guards/nodes";
 import { isCubeTexture, isHDRCubeTexture, isTexture } from "../../tools/guards/texture";
@@ -102,7 +105,37 @@ export type ISceneLoaderPluginOptions = SceneLoaderOptions & {
 	assetsCache: Record<string, IAssetCache>;
 };
 
+let loadingEditedScene = false;
+let loadingLinksCount = 0;
+
+/**
+ * Returns whether the edited scene, or one of its links, is being loaded. Saving the edited scene meanwhile would remove from the disk what is not loaded yet, and
+ * write the nodes of the links as if they were its own.
+ */
+export function isLoadingScene(): boolean {
+	return loadingEditedScene || loadingLinksCount > 0;
+}
+
 export async function loadScene(editor: Editor, projectPath: string, scenePath: string, options?: SceneLoaderOptions): Promise<SceneLoadResult> {
+	if (options?.asLink) {
+		++loadingLinksCount;
+
+		try {
+			return await _loadScene(editor, projectPath, scenePath, options);
+		} finally {
+			--loadingLinksCount;
+		}
+	}
+
+	// Remains true in case of failure: the edited scene is not complete.
+	loadingEditedScene = true;
+	const loadResult = await _loadScene(editor, projectPath, scenePath, options);
+	loadingEditedScene = false;
+
+	return loadResult;
+}
+
+async function _loadScene(editor: Editor, projectPath: string, scenePath: string, options?: SceneLoaderOptions): Promise<SceneLoadResult> {
 	registerTextureParser(editor);
 
 	const scene = editor.layout.preview.scene;
@@ -428,6 +461,12 @@ export async function loadScene(editor: Editor, projectPath: string, scenePath: 
 		editor.layout.preview.clusteredLightContainer.verticalTiles = config.clusteredLight.verticalTiles;
 		editor.layout.preview.clusteredLightContainer.depthSlices = config.clusteredLight.depthSlices;
 		editor.layout.preview.clusteredLightContainer.maxRange = config.clusteredLight.maxRange;
+		editor.layout.preview.clusteredLightContainer.lightCutoff = config.clusteredLight.lightCutoff ?? 0;
+
+		// The shadows are configured by the scene that is edited, not by the ones it links.
+		if (!options?.asLink) {
+			Object.assign(editor.layout.preview.clusteredLightContainer.shadowsConfiguration, normalizeShamashConfiguration(config.clusteredLight.shadows));
+		}
 	}
 
 	if (!options?.asLink) {
@@ -497,19 +536,27 @@ export async function loadScene(editor: Editor, projectPath: string, scenePath: 
 		});
 	}
 
-	setTimeout(() => {
+	const updateLights = () => {
 		updateAllLights(scene);
 		updateIblShadowsRenderPipeline(scene, true);
+	};
 
-		if (!options.asLink) {
-			checkProjectCachedCompressedTextures(editor);
-			editor.layout.preview.setRenderScene(true);
-		}
-	}, 150);
+	if (options.asLink) {
+		setTimeout(() => updateLights(), 150);
+	} else {
+		progress.setName("Compiling materials");
+		progress.setProgress(0);
 
-	if (!options?.asLink) {
-		progress.setName("Compiling materials...");
-		await forceCompileAllSceneMaterials(scene);
+		await wait(150);
+		updateLights();
+
+		await warmUpAllSceneMaterials(scene, (value) => progress.setProgress(value * 100));
+
+		// The shadow maps drawn only once don't contain what they should.
+		updateLights();
+
+		checkProjectCachedCompressedTextures(editor);
+		editor.layout.preview.setRenderScene(true);
 	}
 
 	progress.dispose();

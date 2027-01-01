@@ -1,4 +1,4 @@
-import { Scene, AbstractMesh, Vector3, Quaternion, Mesh, InstancedMesh, Tools, Geometry } from "babylonjs";
+import { Scene, AbstractMesh, Vector3, Quaternion, Mesh, InstancedMesh, Tools, Geometry, Material } from "babylonjs";
 
 import { isInstancedMesh, isMesh } from "../../../tools/guards/nodes";
 import { setNodeSerializable, setNodeVisibleInGraph } from "../../../tools/node/metadata";
@@ -35,7 +35,7 @@ export function getStaticMeshes(scene: Scene, configurations: INavMeshStaticMesh
 				effectiveMesh = mesh;
 			}
 
-			if (mesh.getWorldMatrix().determinant() < 0) {
+			if (isWindingReversed(effectiveMesh, mesh.getWorldMatrix().determinant() < 0)) {
 				const oldClone = clone;
 				clone = effectiveMesh.clone("mergedClone", null, true, false);
 				oldClone?.dispose(true, false);
@@ -131,4 +131,9 @@ export function getObstacleMeshes(scene: Scene, configurations: INavMeshObstacle
 		});
 
 	return obstacleMeshes.filter((mesh) => mesh !== null);
+}
+
+export function isWindingReversed(mesh: Mesh, isMirrored: boolean): boolean {
+	const sideOrientation = mesh.material?.sideOrientation ?? mesh.sideOrientation;
+	return isMirrored !== (sideOrientation === Material.ClockWiseSideOrientation);
 }

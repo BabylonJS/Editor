@@ -58,6 +58,11 @@ export class LoadSceneProgressComponent extends Component<ILoadSceneProgressComp
 		this.setState({ progress: this._step });
 	}
 
+	public setProgress(progress: number): void {
+		this._step = progress;
+		this.setState({ progress });
+	}
+
 	public setName(name: string): void {
 		this.setState({ name });
 	}

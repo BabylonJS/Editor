@@ -10,6 +10,7 @@ import { Editor } from "../../editor/main";
 
 import { IEditorProject } from "../typings";
 
+import { isLoadingScene } from "../load/scene";
 import { exportProject } from "../export/export";
 
 import { projectsKey } from "../../tools/project";
@@ -25,6 +26,11 @@ let lastSaveEndTime = 0;
 
 export async function saveProject(editor: Editor): Promise<void> {
 	if (saving) {
+		return;
+	}
+
+	if (isLoadingScene()) {
+		toast.warning("The scene is still loading. Save the project once it is loaded.");
 		return;
 	}
 

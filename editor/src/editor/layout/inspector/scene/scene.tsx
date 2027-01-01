@@ -23,6 +23,7 @@ import { isScene } from "../../../../tools/guards/scene";
 
 import { registerUndoRedo } from "../../../../tools/undoredo";
 import { updateAllLights } from "../../../../tools/light/shadows";
+import { getShamashContainer } from "../../../../tools/light/shamash";
 import { createArrayBoundColor3 } from "../../../../tools/light/volumetric";
 import { updateIblShadowsRenderPipeline } from "../../../../tools/light/ibl";
 
@@ -80,6 +81,8 @@ import { EditorInspectorTextureField } from "../fields/texture";
 import { ScriptInspectorComponent } from "../script/script";
 
 import { IEditorInspectorImplementationProps } from "../inspector";
+
+import { EditorShamashInspector } from "./shamash";
 import { EditorSceneAnimationGroupsInspector } from "./animation-groups";
 
 export interface IEditorSceneInspectorState {
@@ -166,6 +169,7 @@ export class EditorSceneInspector extends Component<IEditorInspectorImplementati
 				</EditorInspectorSectionField>
 
 				{this._getVolumetricLightingComponent()}
+				{this._getShamashComponent()}
 				{this._getPhysicsComponent()}
 
 				{this._getDefaultRenderingPipelineComponent()}
@@ -225,6 +229,11 @@ export class EditorSceneInspector extends Component<IEditorInspectorImplementati
 				/>
 			</EditorInspectorSectionField>
 		);
+	}
+
+	private _getShamashComponent(): ReactNode {
+		const container = getShamashContainer(this.scene);
+		return container && <EditorShamashInspector container={container} />;
 	}
 
 	private _getVolumetricLightingComponent(): ReactNode {

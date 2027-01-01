@@ -105,6 +105,34 @@ if (pipeline) {
 After switching to another camera, `applyRenderingConfigurationForCamera(camera, rootUrl, options?)` applies the
 post-processes saved for that camera (`options` like `postProcessConfiguration` of `loadScene`).
 
+## Shadows of the clustered lights
+
+`loadScene` puts the lights that have "Is Clustered Lighting Enabled" in a `Shamash`: the `ClusteredLightContainer`
+of Babylon.js whose point and spot lights cast shadows when "Generates Shadows" is enabled in the editor. What
+moves, appears or disappears is followed automatically. To change them at runtime:
+
+```ts
+const shamash = scene.lights.find(isShamash);
+if (shamash) {
+    setShamashLightConfiguration(shamash.lights[0], { generateShadows: true, resolution: 256 });
+    setShamashShadowCaster(mesh, false); // This mesh doesn't cast shadows anymore.
+
+    shamash.shadowsConfiguration.filteringQuality = ShamashFilteringQuality.Low;
+    shamash.shadowsConfiguration.movingShadows = false;
+}
+```
+
+A light created at runtime is added using `shamash.addLight(light)`. `shamash.shadows?.statistics` tells what the
+shadows use, `shamash.refreshShadows()` is needed only after modifying in place the vertices of a mesh that doesn't
+move, and `await shamash.whenShadowsReadyAsync()` waits for the shadows of lights enabled at runtime to be ready.
+
+The volumetric lighting of these lights is stopped by their shadows as well, when "Occluded By Geometry" is enabled on them.
+
+The tiles and slices of the container come from the scene: "Configure Automatically", in its inspector, computes them. When
+`horizontalTiles`, `verticalTiles` or `depthSlices` are set by hand, also set `shamash.lightCutoff` (`0.005` for example): the
+light under which a light is considered not to light anything anymore. Without it the lights are put in the tiles by their
+`range`, past which they still light the materials that use the physical falloff, and they are cut at the edges of the tiles.
+
 ## Physics ragdolls
 
 A `.ragdoll` asset (made in the editor's ragdoll editor) is linked with `@visibleAsAsset("ragdoll", ...)` as an
@@ -164,4 +192,4 @@ await preloadAssetsToDatabase("my-game", "/scene/", {
 `isMesh`, `isInstancedMesh`, `isAbstractMesh`, `isTransformNode`, `isNode`, `isLight` (and `isPointLight`,
 `isDirectionalLight`, `isSpotLight`, `isHemisphericLight`), `isCamera`, `isScene`, `isTexture`, `isSprite`,
 `isSpriteManagerNode`, `isSoundNode`, `isAnyParticleSystem`, `isParticleSystem`, `isGPUParticleSystem`,
-`isShadowGenerator`, `isClusteredLightContainer`, … — useful in scripts that accept any object.
+`isShadowGenerator`, `isClusteredLightContainer`, `isShamash`, … — useful in scripts that accept any object.

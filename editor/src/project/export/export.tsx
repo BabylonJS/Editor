@@ -217,7 +217,7 @@ async function _exportProject(editor: Editor, options: IExportProjectOptions): P
 						});
 
 						if (materialIndex !== -1) {
-							data.materials.splice(materialIndex);
+							data.materials.splice(materialIndex, 1);
 						}
 					}
 

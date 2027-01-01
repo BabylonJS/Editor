@@ -1,4 +1,5 @@
 import { Mesh, Tools } from "babylonjs";
+import { isShamashShadowCaster, setShamashShadowCaster } from "babylonjs-editor-tools";
 
 import { Editor } from "../../editor/main";
 
@@ -29,6 +30,10 @@ export function createMeshInstance(editor: Editor, mesh: Mesh) {
 			shadowMap.renderList.push(instance);
 		}
 	});
+
+	if (!isShamashShadowCaster(mesh as any)) {
+		setShamashShadowCaster(instance as any, false);
+	}
 
 	return instance;
 }

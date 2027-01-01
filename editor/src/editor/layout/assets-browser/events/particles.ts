@@ -1,7 +1,6 @@
 import { ipcRenderer } from "electron";
 
 import { isNodeParticleSystemSetMesh } from "../../../../tools/guards/particles";
-import { normalizeNodeParticleSystemSetUniqueIds } from "../../../../tools/particles/particle";
 
 import { NodeParticleSystemSetMesh } from "../../../nodes/node-particle-system";
 
@@ -32,9 +31,6 @@ export async function reloadNodeParticleSystemSets(editor: Editor, particlesData
 	await Promise.all(
 		nodeParticleSystemSets.map(async (nodeParticleSystemSet) => {
 			await nodeParticleSystemSet.buildNodeParticleSystemSet(particlesData);
-			if (nodeParticleSystemSet.nodeParticleSystemSet) {
-				normalizeNodeParticleSystemSetUniqueIds(nodeParticleSystemSet.nodeParticleSystemSet, particlesData);
-			}
 		})
 	);
 

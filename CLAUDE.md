@@ -85,6 +85,7 @@ Packaging is platform-bound: macOS builds must run on macOS, Windows builds on W
   - `project/typings.ts` — `IEditorProject` shape and project-level enums (compressed texture software/quality, package manager).
 - `editor/src/loader/` — runtime loaders used by the editor preview (mesh, material, texture, animation, node, assimp).
 - `editor/src/tools/` — editor-internal utilities grouped by domain (`scene`, `mesh`, `material`, `node`, `light`, `particles`, `physics`, `animation`, `recast` (navmesh), `plugins`, `workers`, `guards`, `maths`).
+  - `tools/scene/optimizations/` — makes the preview faster without changing what is on screen: meshes hidden by others, shadow maps, instances, glow and outline layers. It relies on internals of Babylon.js, so check it after updating Babylon.js.
 - `editor/src/mcp/` — in-editor side of MCP integration (actions the MCP server can invoke, scene hierarchy queries). `startMcpServer()` serves them over HTTP on the loopback interface, optionally behind a token.
 - `editor/src/editor/layout/assistant.tsx` (+ `assistant/`) — the AI assistant panel docked on the right of the editor (topbar button, `editor.toggleAssistant()`). It hosts the user's own Claude Code installation in a terminal (never handles Claude credentials), gives it the MCP server bundled with the editor (`editor/build/mcp/index.mjs`, run by the editor executable with `ELECTRON_RUN_AS_NODE`) connected to its window through a per-window port and token, and watches `assets/` to refresh the assets browser and reload changed assets (`editor/src/tools/assets/reload.ts`).
 - `editor/src/export.ts` — the **public API surface** re-exported as the `babylonjs-editor` package (used by the `plugins/` workspaces and potentially user scripts). When adding something plugins/scripts should consume, export it here.
@@ -93,7 +94,7 @@ Packaging is platform-bound: macOS builds must run on macOS, Windows builds on W
 `babylonjs-editor-tools` ships inside exported/packaged projects (it's what `templates/*/src/scripts.ts` import). Key areas:
 - `loading/` — scene/container/material/light/etc. loaders that reconstruct what the editor saved, including the IndexedDB-backed asset `database/`.
 - `decorators/` — `@nodeFromScene`, `@visibleInInspector`-style decorators (`scene.ts`, `gui.ts`, `inspector.ts`, `events.ts`, `particle-systems.ts`, `sound.ts`, `sprite.ts`) used in user scripts; `decorators/apply.ts` applies decorated metadata at runtime.
-- `rendering/` — post-process / rendering pipelines (SSR, SSAO, VLS, motion blur, TAA, default pipeline) shared between editor preview and exported game.
+- `rendering/` — post-process / rendering pipelines (SSR, SSAO, VLS, motion blur, TAA, default pipeline) shared between editor preview and exported game. `rendering/shamash/` is the clustered light container (`Shamash`, extends the one of Babylon.js) whose point and spot lights generate shadows; it edits the shader includes of Babylon.js (`light-shaders.ts`) and draws most of the meshes by itself on WebGPU (`direct-draws.ts`), so check both after updating Babylon.js.
 - `cinematic/` — the cinematic/sequencer system (parsing, generation, events like `apply-impulse`/`set-enabled`).
 - `script.ts` — defines `IScript` (`onStart`/`onUpdate`/`onStop`), the contract every attached user script implements.
 

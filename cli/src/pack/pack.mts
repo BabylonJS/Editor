@@ -272,11 +272,15 @@ export async function pack(projectDir: string, options: IPackOptions) {
 				nodir: true,
 			});
 
-			publicFiles.forEach((file) => {
-				if (!exportedAssets.includes(file.toString())) {
-					fs.remove(file);
-				}
-			});
+			const exportedAssetsSet = new Set(exportedAssets);
+
+			await Promise.all(
+				publicFiles.map(async (file) => {
+					if (!exportedAssetsSet.has(file.toString())) {
+						await fs.remove(file);
+					}
+				})
+			);
 		}
 
 		// Performance

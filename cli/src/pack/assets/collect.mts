@@ -137,5 +137,5 @@ export async function collectUsedAssetsForScene(scene: any, publicDir: string) {
 		})
 	);
 
-	return result;
+	return result.sort();
 }

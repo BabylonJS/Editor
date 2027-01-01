@@ -18,6 +18,7 @@ import { registerAssetTools } from "./tools/assets.mjs";
 import { registerParticleTools } from "./tools/particles.mjs";
 import { registerSoundTools } from "./tools/sounds.mjs";
 import { registerAnimationTools } from "./tools/animations.mjs";
+import { registerCinematicTools } from "./tools/cinematics.mjs";
 import { registerMarketplaceTools } from "./tools/marketplace.mjs";
 import { registerScriptTools } from "./tools/scripts.mjs";
 import { registerAgentScriptTools } from "./tools/agent-scripts.mjs";
@@ -51,7 +52,7 @@ const instructions = [
 	"COMMON RECIPES — compose the tools to build WebGL game content (these are examples; generalize them):",
 	"- Forest / vegetation: import ONE tree with `instantiate_mesh_asset` (or download via the marketplace), read its size with `get_mesh_bounding_info`, then `create_instance` with scattered `transforms` (vary position + random Y rotation + slight scale). Add rocks/bushes/grass the same way. A few source meshes → thousands of instances.",
 	"- Ground / terrain: `create_primitive_mesh ground` → `create_material pbr` → `assign_texture_to_material` (albedo + bump/normal + metallic/roughness) → tile the textures via `set_material_properties` (`albedoTexture.uScale`/`vScale`) → give it a static physics body with `set_mesh_physics` so things collide with it.",
-	"- Sky & global lighting: `set_environment_texture` from a `.env`/`.hdr` cube (with `createSkybox`) for the backdrop AND image-based ambient light → add a `directional` `create_light` as the sun and enable `set_light_shadows` on it → put extra fill/point/spot lights into the ClusteredLightContainer.",
+	"- Sky & global lighting: `set_environment_texture` from a `.env`/`.hdr` cube (with `createSkybox`) for the backdrop AND image-based ambient light → add a `directional` `create_light` as the sun and enable `set_light_shadows` on it → put extra fill/point/spot lights into the ClusteredLightContainer, where they can cast shadows as well.",
 	"- Procedural sky / day-night (no HDR): create a `skybox` mesh + a `sky` material (`create_material`), assign it, then control the sun/time-of-day via `set_material_properties` (`inclination`, `azimuth`, `luminance`, `turbidity`). Use `list_material_types` to see all Materials Library effects (water, lava, fire, toon/cell, grid, gradient, triplanar).",
 	"- Voxel / Minecraft world: make one cube mesh + one material per block type (clone the material per type), then `create_instance` over a grid of `transforms` for the blocks (batched). Different block types = a source cube per type + its instances. Author a representative chunk as real assets; only stream additional chunks from those authored prefabs in a script if the world is huge.",
 	"- Modular building / level: create or import wall/floor/roof/door modules ONCE, place them with instances on a grid, and group each room/building under an `empty` transform node so the hierarchy is tidy and hand-editable.",
@@ -69,6 +70,13 @@ const instructions = [
 	"5) Shooting: on click, cast a ray from the camera through the center of the screen (physics raycast or `scene.pickWithRay`, ignoring the character), apply an impulse to dynamic bodies hit, trigger the authored effects (a muzzle / impact particle system from `instantiate_particle_system`, a sound from `create_sound`), add a fire rate, and draw a crosshair with `@babylonjs/gui` (a fullscreen UI created in the script is fine).",
 	"6) Make it tunable: expose speeds, jump height, mouse sensitivity, camera offset, keys (`@visibleAsKeyMap`), and the linked camera / animation groups / particle systems / sounds (`@visibleAsEntity`) as inspector properties, then set them with `set_script_exported_value` instead of hard-coding names. Split big controllers into a few scripts (movement, camera, weapon) attached to the character or the camera.",
 	"7) TEST IT (below) until it works: no errors, the character moves forward with `w`, the camera turns with the mouse, the shot hits.",
+	"",
+	"CINEMATICS (intros, cutscenes, trailers, camera flights, scripted moments) — author them in the editor's Cinematic Editor with the cinematic tools, never with camera scripts nor by writing `.cinematic` files:",
+	"1) Plan the shots, then `create_cinematic` with ONE SEQUENCE PER SHOT: sequences play one after the other, going to the next one is a cut. Frames are at 60 per second and relative to the start of their sequence, which lasts until its last key. To change an existing cinematic, read it first with `get_cinematic`.",
+	"2) Film with a dedicated `universal` camera (`create_camera`). Give it the `maxZ` and `fov` of the other cameras of the scene (`get_node`) in its `options`: a short `maxZ` hides the sky. In each sequence, give it a `position` and a `target` track with `set_cinematic_property_track`: `tangent: flat` on the first and last keys, `auto` between them. Find where to place it and what to look at with `get_mesh_bounding_info`. Slow moves over 3 to 6 seconds per shot look best.",
+	"3) Bring the shots to life: move nodes and lights, play the clips of the characters (`set_cinematic_animation_group_track`), music and effects (`set_cinematic_sound_track`), show or hide nodes and notify scripts (`set_cinematic_event_track`). Fade from or to black with the `imageProcessing.exposure` of the `default` post-process of the camera, and blur the background with its `depthOfField`.",
+	"4) CHECK each shot: `set_active_camera` with the camera of the cinematic, then `set_cinematic_time` + `get_screenshot` at the start, middle and end of each sequence. Fix what is out of the frame, too close or inside a wall. Finish at frame 0, then offer to `play_cinematic`.",
+	'5) The user saves it with "File > Save" in the Cinematic Editor (`save_cinematic` asks them to): tell them, since saving the scene doesn\'t save it. To play it in the game, attach a script with a `@visibleAsAsset("cinematic", ...)` property set to the path of the asset. The game only creates the post-processes of the camera it starts with, and a cinematic that animates missing ones fails: when it starts, set `scene.activeCamera` to the camera of the cinematic, call `applyRenderingConfigurationForCamera(camera, "/scene/")`, and only then `generateCinematicAnimationGroup(parseCinematic(data, scene), scene).play()`. Do the same with the camera of the game once it ends (`onAnimationGroupEndObservable`).',
 	"",
 	"TESTING GAMEPLAY — scripts are only done once they run:",
 	"- `play_scene` plays the game in the preview and returns compile errors, runtime errors and logs: fix them with `write_script` and play again.",
@@ -92,7 +100,7 @@ const instructions = [
 	"CORRECTNESS & STYLE RULES:",
 	"- Don't save the project on your own: the user reviews what you did, maybe tweaks it, and saves it themselves. Only call `save_scene` when they ask; the editor asks them to confirm.",
 	"- Prefer `create_instance` over `clone_mesh`; clone only when a copy needs a different material. Instances share the source mesh's parent so the hierarchy stays readable.",
-	"- Non-shadow-casting lights belong in the ClusteredLightContainer (`add_light_to_clustered_container`).",
+	"- Point and spot lights belong in the ClusteredLightContainer (`add_light_to_clustered_container`), including those that cast shadows (then `set_light_shadows`).",
 	"- Units are centimeters; imported glTF/GLB assets are auto-scaled ×100. New TypeScript scripts must live under `src/`.",
 	"- Give gameplay objects physics with `set_mesh_physics`; configure collisions and any other deep property via `set_node_properties`.",
 	"- Reach for real assets first: check existing project assets with `list_assets`/`get_asset_preview`, and download richer ones through the visible marketplace tools (never background APIs).",
@@ -138,6 +146,7 @@ registerAssetTools(server);
 registerParticleTools(server);
 registerSoundTools(server);
 registerAnimationTools(server);
+registerCinematicTools(server);
 registerMarketplaceTools(server);
 registerScriptTools(server);
 registerAgentScriptTools(server);

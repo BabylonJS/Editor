@@ -1,6 +1,7 @@
 import { Scene, Mesh, NodeParticleSystemSet, ParticleSystemSet, Tools, Matrix, Vector3, Quaternion, Tags, GetClass, Node } from "babylonjs";
 
-import { UniqueNumber } from "../../tools/tools";
+import { cloneJSObject, UniqueNumber } from "../../tools/tools";
+import { normalizeNodeParticleSystemSetUniqueIds } from "../../tools/particles/particle";
 import { setParticleSystemVisibleInGraph } from "../../tools/particles/metadata";
 import { isParticleSystem, isGPUParticleSystem } from "../../tools/guards/particles";
 
@@ -36,9 +37,11 @@ export class NodeParticleSystemSetMesh extends Mesh {
 		this.nodeParticleSystemSet?.dispose();
 		this.nodeParticleSystemSet = null;
 
-		this.nodeParticleSystemSet = NodeParticleSystemSet.Parse(data);
+		this.nodeParticleSystemSet = NodeParticleSystemSet.Parse(cloneJSObject(data));
 		this.nodeParticleSystemSet.id = data.id;
 		this.nodeParticleSystemSet.uniqueId = data.uniqueId;
+
+		normalizeNodeParticleSystemSetUniqueIds(this.nodeParticleSystemSet, data);
 
 		const particleSystemSet = await this.nodeParticleSystemSet.buildAsync(this._scene, false);
 		this.particleSystemSet = particleSystemSet;

@@ -30,11 +30,13 @@ import {
 
 /**
  * Throws while the game plays: the graph shows the game, and the undo/redo stack that applies the changes of the graph is disabled.
+ * @param editor defines the reference to the editor.
+ * @param action defines what the tool does, for the error.
  */
-function assertNotPlaying(editor: Editor): void {
+export function assertNotPlaying(editor: Editor, action: string = "changing the hierarchy of the scene"): void {
 	const play = editor.layout.preview.play;
 	if (play.scene || play.state.playing) {
-		throw new Error("The game is playing: call `stop_scene` before changing the hierarchy of the scene.");
+		throw new Error(`The game is playing: call \`stop_scene\` before ${action}.`);
 	}
 }
 
