@@ -6,6 +6,7 @@ import { showConfirm } from "../../ui/dialog";
 
 import { normalizedGlob } from "../../tools/fs";
 import { saveProject } from "../../project/save/save";
+import { isLoadingScene } from "../../project/load/scene";
 import { projectConfiguration } from "../../project/configuration";
 
 import { IMCPActionOptions } from "../action";
@@ -66,6 +67,10 @@ export function getActiveScene(scene: Scene, _data: any, options: IMCPActionOpti
  * Saves the current scene/project.
  */
 export async function saveScene(_scene: Scene, _data: any, options: IMCPActionOptions): Promise<any> {
+	if (isLoadingScene()) {
+		return { saved: false, message: "The scene is still loading. Try again once it is loaded." };
+	}
+
 	// Users prefer to review, and maybe tweak, what an agent did before keeping it: only they decide to save.
 	const confirmed = await showConfirm(
 		"Save the project?",

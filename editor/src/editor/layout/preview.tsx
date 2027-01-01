@@ -60,6 +60,7 @@ import { registerUndoRedo } from "../../tools/undoredo";
 import { initializeHavok } from "../../tools/physics/init";
 import { initializeRecast } from "../../tools/recast/init";
 import { ShamashContainer } from "../../tools/light/shamash";
+import { fixGPUParticleSystems } from "../../tools/particles/gpu";
 import { isAnyParticleSystem } from "../../tools/guards/particles";
 import { saveSceneScreenshot } from "../../tools/scene/screenshot";
 import { onTextureAddedObservable } from "../../tools/observables";
@@ -572,6 +573,8 @@ export class EditorPreview extends Component<IEditorPreviewProps, IEditorPreview
 		// Enabling a pipeline in the inspector appends it at the end of the chain of the camera: keeps the same order
 		// as when they are all created at once. @see _switchToCameraById
 		keepRenderingPipelinesOrdered(this.scene as any);
+
+		fixGPUParticleSystems();
 
 		enableInstancesOptimization(this.scene);
 		enableShadowMapsOptimization(this.scene);
