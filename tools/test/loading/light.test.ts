@@ -65,7 +65,15 @@ describe("loading/light", () => {
 		expect(container.verticalTiles).toBe(16);
 		expect(container.depthSlices).toBe(12);
 		expect(container.maxRange).toBe(5000);
+		expect(container.lightCutoff).toBe(0);
 		expect(container.shadowsConfiguration).toEqual(getDefaultShamashConfiguration());
+	});
+
+	test("should configure the light under which nothing is considered to be lit", () => {
+		createLight("a");
+		scene.metadata = { clusteredLight: { ...clusteredLight, lightCutoff: 0.002 } };
+
+		expect(configureLights(scene).lightCutoff).toBe(0.002);
 	});
 
 	test("should configure the shadows of the container", () => {

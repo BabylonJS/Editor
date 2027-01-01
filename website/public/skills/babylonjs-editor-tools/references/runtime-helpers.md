@@ -128,6 +128,11 @@ move, and `await shamash.whenShadowsReadyAsync()` waits for the shadows of light
 
 The volumetric lighting of these lights is stopped by their shadows as well, when "Occluded By Geometry" is enabled on them.
 
+The tiles and slices of the container come from the scene: "Configure Automatically", in its inspector, computes them. When
+`horizontalTiles`, `verticalTiles` or `depthSlices` are set by hand, also set `shamash.lightCutoff` (`0.005` for example): the
+light under which a light is considered not to light anything anymore. Without it the lights are put in the tiles by their
+`range`, past which they still light the materials that use the physical falloff, and they are cut at the edges of the tiles.
+
 ## Physics ragdolls
 
 A `.ragdoll` asset (made in the editor's ragdoll editor) is linked with `@visibleAsAsset("ragdoll", ...)` as an

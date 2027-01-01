@@ -5,9 +5,9 @@ import { isClusteredLightContainer } from "../guards/nodes";
 
 /**
  * Defines the clustered light container used by the editor: the one of Babylon.js, whose point and spot lights can generate shadows.
- * Only what is about the shadows is taken from "babylonjs-editor-tools", which is typed with the ES6 packages of Babylon.js.
+ * Only what Babylon.js doesn't have is taken from "babylonjs-editor-tools", which is typed with the ES6 packages of Babylon.js.
  */
-export type ShamashContainer = ClusteredLightContainer & Pick<Shamash, "shadows" | "shadowsConfiguration" | "refreshShadows" | "whenShadowsReadyAsync">;
+export type ShamashContainer = ClusteredLightContainer & Pick<Shamash, "lightCutoff" | "shadows" | "shadowsConfiguration" | "refreshShadows" | "whenShadowsReadyAsync">;
 
 /**
  * Returns the clustered light container of the given scene: the one of the preview or, when the game plays, the one created by the game.

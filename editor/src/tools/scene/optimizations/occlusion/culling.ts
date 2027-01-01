@@ -9,6 +9,7 @@ import {
 	IVector2Like,
 	Matrix,
 	Mesh,
+	Node,
 	RenderTargetTexture,
 	Scene,
 	TmpVectors,
@@ -243,6 +244,17 @@ interface IGeometryOccluders {
 }
 
 /**
+ * Defines what is needed from the nodes and is private in the engine.
+ */
+interface INodeInternals {
+	_isDirty: boolean;
+	/**
+	 * Defines the version of the world matrix of the parent the last time the one of the node was computed.
+	 */
+	_parentUpdateId: number;
+}
+
+/**
  * Finds which meshes of a scene are visible before the engine evaluates them. @see enableOcclusionCulling
  */
 export class OcclusionCulling {
@@ -264,6 +276,7 @@ export class OcclusionCulling {
 	 * memory takes a lot more time than testing the meshes. They are updated when the mesh moves.
 	 */
 	private _meshes: AbstractMesh[] = [];
+	private _areInstances: Uint8Array = new Uint8Array(0);
 	private _boundingInfos: BoundingInfo[] = [];
 	private _flags: Float64Array = new Float64Array(0);
 	private _vertices: Float64Array = new Float64Array(0);
@@ -275,6 +288,15 @@ export class OcclusionCulling {
 	 */
 	private _extends: (Geometry["extend"] | null | undefined)[] = [];
 	private _boundsVersion: number = -1;
+
+	/**
+	 * Parents of the meshes, null being the first one, the position of the one of each mesh and the version of their world matrix, which is "NaN" when it is not up to
+	 * date. The engine goes up to the root of the scene for each mesh, each frame, whereas a lot of them have the same parents.
+	 */
+	private _parents: (Node | null)[] = [null];
+	private _parentIndices: Int32Array = new Int32Array(0);
+	private _parentVersions: Float64Array = new Float64Array(0);
+	private _areParentsOutdated: boolean = true;
 
 	/**
 	 * Position, in the list of meshes, of the ones that are in the frustum of the camera.
@@ -575,19 +597,25 @@ export class OcclusionCulling {
 		if (this._flags.length < length) {
 			const size = Math.ceil(length * 1.5);
 			this._meshes = [];
+			this._areInstances = new Uint8Array(size);
 			this._flags = new Float64Array(size);
 			this._vertices = new Float64Array(size);
 			this._spheres = new Float32Array(size * 4);
 			this._boxes = new Float32Array(size * 12);
 			this._movedFrames = new Int32Array(size);
+			this._parentIndices = new Int32Array(size);
 			this._inFrustum = new Int32Array(size);
 		}
+
+		this._updateParents(candidates);
 
 		const haveBoundsChanged = this._boundsVersion !== boundingVolumesVersion;
 		this._boundsVersion = boundingVolumesVersion;
 
-		const planes = this._scene.frustumPlanes.map((plane) => [plane.normal.x, plane.normal.y, plane.normal.z, plane.d]);
+		const renderId = this._scene.getRenderId();
+		const planes = this._scene.frustumPlanes.flatMap((plane) => [plane.normal.x, plane.normal.y, plane.normal.z, plane.d]);
 		const meshes = this._meshes;
+		const areInstances = this._areInstances;
 		const boundingInfos = this._boundingInfos;
 		const flags = this._flags;
 		const spheres = this._spheres;
@@ -599,19 +627,22 @@ export class OcclusionCulling {
 		for (let i = 0; i < length; ++i) {
 			const mesh = data[i];
 
-			// The engine does it for all the meshes it evaluates: it resets their list of visible instances.
-			mesh._preActivate();
-
-			// Levels of detail are evaluated with the mesh they belong to.
-			if (mesh.isBlocked) {
-				continue;
-			}
-
 			if (meshes[i] !== mesh) {
 				meshes[i] = mesh;
+				areInstances[i] = mesh.isAnInstance ? 1 : 0;
 				flags[i] = -1;
 				this._vertices[i] = mesh.getTotalVertices();
 				this._boxes.fill(NaN, i * 12, i * 12 + 12);
+			}
+
+			if (!areInstances[i]) {
+				// The engine does it for all the meshes it evaluates: it resets their list of visible instances.
+				mesh._preActivate();
+
+				// Levels of detail are evaluated with the mesh they belong to.
+				if (mesh.isBlocked) {
+					continue;
+				}
 			}
 
 			if (!mesh.isEnabled()) {
@@ -619,7 +650,9 @@ export class OcclusionCulling {
 				continue;
 			}
 
-			const world = mesh.computeWorldMatrix();
+			this._computeWorldMatrix(mesh, i, renderId);
+
+			const world = mesh.worldMatrixFromCache;
 			if (world.updateFlag !== flags[i] || haveBoundsChanged || (mesh as any)._boundingInfo !== boundingInfos[i]) {
 				flags[i] = world.updateFlag;
 
@@ -635,9 +668,8 @@ export class OcclusionCulling {
 			const radius = spheres[i * 4 + 3];
 
 			let isInside = true;
-			for (let j = 0; j < planes.length && isInside; ++j) {
-				const plane = planes[j];
-				isInside = x * plane[0] + y * plane[1] + z * plane[2] + plane[3] > -radius;
+			for (let j = 0; j < planes.length && isInside; j += 4) {
+				isInside = x * planes[j] + y * planes[j + 1] + z * planes[j + 2] + planes[j + 3] > -radius;
 			}
 
 			if (isInside || mesh.alwaysSelectAsActiveMesh || mesh.actionManager) {
@@ -652,6 +684,60 @@ export class OcclusionCulling {
 
 		// Only for statistics: the engine counts the vertices of all the meshes.
 		this._scene.totalVerticesPerfCounter.addCount(skippedVertices, false);
+	}
+
+	/**
+	 * Finds the parents of the given meshes, when some of them have changed, and whether their world matrix is up to date.
+	 */
+	private _updateParents({ data, length }: ISmartArrayLike<AbstractMesh>): void {
+		if (this._areParentsOutdated) {
+			this._areParentsOutdated = false;
+			this._parents = [null];
+
+			const indices = new Map<Node | null, number>([[null, 0]]);
+			for (let i = 0; i < length; ++i) {
+				const parent = data[i].parent;
+
+				let index = indices.get(parent);
+				if (index === undefined) {
+					index = this._parents.push(parent) - 1;
+					indices.set(parent, index);
+				}
+
+				this._parentIndices[i] = index;
+			}
+
+			this._parentVersions = new Float64Array(this._parents.length);
+		}
+
+		for (let i = 1; i < this._parents.length; ++i) {
+			const parent = this._parents[i]!;
+			this._parentVersions[i] = (parent as unknown as INodeInternals)._isDirty || !parent.isSynchronized() ? NaN : parent._childUpdateId;
+		}
+	}
+
+	/**
+	 * Same as the "computeWorldMatrix" method of the engine, except that the parents have already been checked.
+	 */
+	private _computeWorldMatrix(mesh: AbstractMesh, index: number, renderId: number): void {
+		const { _isDirty, _parentUpdateId } = mesh as unknown as INodeInternals;
+		const parentIndex = this._parentIndices[index];
+
+		if (mesh.parent !== this._parents[parentIndex]) {
+			this._areParentsOutdated = true;
+			mesh.computeWorldMatrix();
+			return;
+		}
+
+		if (mesh.isWorldMatrixFrozen && !_isDirty) {
+			return;
+		}
+
+		if (!_isDirty && (parentIndex === 0 || _parentUpdateId === this._parentVersions[parentIndex]) && mesh._isSynchronized()) {
+			mesh._currentRenderId = renderId;
+		} else {
+			mesh.computeWorldMatrix();
+		}
 	}
 
 	/**

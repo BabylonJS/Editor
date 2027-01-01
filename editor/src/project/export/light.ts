@@ -13,6 +13,7 @@ export function configureClusteredLights(data: any, clusteredLightContainer: Sha
 			verticalTiles: clusteredLightContainer.verticalTiles,
 			depthSlices: clusteredLightContainer.depthSlices,
 			maxRange: clusteredLightContainer.maxRange,
+			lightCutoff: clusteredLightContainer.lightCutoff,
 			shadows: clusteredLightContainer.shadowsConfiguration,
 			lights: clusteredLightContainer.lights.map((light) => light.id),
 		};

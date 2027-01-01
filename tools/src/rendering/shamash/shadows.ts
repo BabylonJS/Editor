@@ -11,7 +11,6 @@ import { ClusteredLightContainer } from "@babylonjs/core/Lights/Clustered/cluste
 import { Effect } from "@babylonjs/core/Materials/effect";
 import { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
-import { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
 import { RenderTargetTexture } from "@babylonjs/core/Materials/Textures/renderTargetTexture";
 
 import { rebindMaterials } from "./rebind";
@@ -19,6 +18,9 @@ import { ShamashAtlas, IShamashTile } from "./atlas";
 import { IShamashCaster, IShamashCasterGroup, ShamashCasters } from "./casters";
 import { ShamashDepthRenderer } from "./depth-renderer";
 import { IShamashShadowsSource, ShamashShadowGenerator } from "./generator";
+import { shamashValuesPerRow } from "./lamps-texture";
+import { IShamashShadowsWriter, ShamashLamps } from "./lamps";
+import { shamashRowsPerLight } from "./shadow-functions";
 import {
 	IShamashConfiguration,
 	IShamashLightConfiguration,
@@ -36,7 +38,6 @@ import {
 	getShamashSpotView,
 	getShamashVisibility,
 	IShamashView,
-	isShamashUpright,
 	packShamashTile,
 	shamashDarknessShare,
 	shamashFilterRadius,
@@ -203,7 +204,7 @@ interface IShamashLightState {
  * What is seen from each light is drawn once in an atlas, then only drawn again where something has changed. The meshes that move are
  * drawn each frame in tiles of their own, for the few lights whose shadows of them can be seen. The materials use the darkest of both.
  */
-export class ShamashShadows implements IShamashShadowsSource {
+export class ShamashShadows implements IShamashShadowsSource, IShamashShadowsWriter {
 	/**
 	 * Defines the reference to the clustered light container.
 	 */
@@ -221,14 +222,6 @@ export class ShamashShadows implements IShamashShadowsSource {
 	 * Defines wether or not the materials must not be compiled with the shadows anymore. Those that are read them as they were in the meantime.
 	 */
 	public areStopped: boolean = false;
-	/**
-	 * Defines the reference to the texture that contains the lights, followed by their shadows. Null until it has room for them.
-	 */
-	public lightsTexture: BaseTexture | null = null;
-	/**
-	 * Defines the index, in the texture that contains the lights, of the first row that contains their shadows.
-	 */
-	public firstRow: number = 0;
 	/**
 	 * Defines the scale applied to the resolution of all the shadows.
 	 */
@@ -266,6 +259,7 @@ export class ShamashShadows implements IShamashShadowsSource {
 
 	private _scene: Scene;
 	private _engine: AbstractEngine;
+	private _lamps: ShamashLamps;
 	private _configuration: IShamashConfiguration;
 
 	private _atlas: ShamashAtlas;
@@ -314,15 +308,17 @@ export class ShamashShadows implements IShamashShadowsSource {
 	/**
 	 * Constructor.
 	 * @param container defines the reference to the clustered light container.
+	 * @param lamps defines the reference to what writes the lights of the container.
 	 * @param configuration defines the reference to the configuration of the shadows. Its modifications are applied on the next frame.
 	 */
-	public constructor(container: ClusteredLightContainer, configuration: IShamashConfiguration) {
+	public constructor(container: ClusteredLightContainer, lamps: ShamashLamps, configuration: IShamashConfiguration) {
 		const scene = container.getScene();
 
 		this.container = container;
 
 		this._scene = scene;
 		this._engine = scene.getEngine();
+		this._lamps = lamps;
 		this._configuration = configuration;
 
 		this._memoryLimit = configuration.memoryLimit;
@@ -442,40 +438,58 @@ export class ShamashShadows implements IShamashShadowsSource {
 	}
 
 	/**
-	 * Writes what the materials need to know about the shadows of the lights: 5 texels per light, in the same order as the lights.
-	 * @param data defines the reference to the data of the texture that contains the lights.
+	 * Writes what the materials need to know about the shadows of the lights that generate some. What it is is explained where it is read:
+	 * @see shamashFunctions
+	 * @param data defines the reference to the data of the texture that contains the lights, which are already in it.
 	 * @param lights defines the list of lights, in the order they are stored in the texture.
 	 */
 	public writeLights(data: Float32Array, lights: readonly Light[]): void {
 		for (let i = 0, length = lights.length; i < length; ++i) {
 			const state = this._statesByLight.get(lights[i]);
-			const at = (this.firstRow + i) * 20;
-
 			if (!state?.isDrawn) {
-				data[at] = 0;
 				continue;
 			}
 
+			const at = (this._lamps.firstRow + i * shamashRowsPerLight) * shamashValuesPerRow;
+
 			state.index = i;
+			data[at + 3] = Math.abs(data[at + 3]);
+			this._writeShadows(data, at + 8, state);
+		}
+	}
 
-			const { size, isSingle, tiles, movingTiles } = state;
-			const { spread } = state.views[0];
+	private _writeShadows(data: Float32Array, at: number, state: IShamashLightState): void {
+		const { size, movingSize, isSingle, tiles, movingTiles, innerShare } = state;
+		const { spread, right, up, ahead } = state.views[0];
 
-			data[at] = isSingle ? -size : size;
-			data[at + 1] = state.near * (1 + this._configuration.depthBias);
-			data[at + 2] = state.softness * shamashSoftnessSteps + state.darkness * shamashDarknessShare;
-			data[at + 3] = (this._getNormalOffset(state.softness) * 2) / (Math.min(size, state.movingSize) * spread);
+		// The sides of what is seen from a light drawn in a single tile are already as long as they must be.
+		const scale = (isSingle ? 0.5 : 0.5 * innerShare) / shamashLayerSize;
+		const darkness = state.darkness * shamashDarknessShare;
 
-			for (let side = 0; side < tiles.length; ++side) {
-				data[at + 4 + side * 2] = packTile(tiles[side]);
-				data[at + 5 + side * 2] = movingTiles[side];
-			}
+		data[at] = isSingle ? -scale * size : scale * size;
+		data[at + 1] = state.near * (1 + this._configuration.depthBias);
+		data[at + 2] = state.softness / shamashLayerSize;
+		data[at + 3] = (this._getNormalOffset(state.softness) * 2) / (Math.min(size, movingSize) * spread);
 
-			if (isSingle) {
-				data[at + 6] = spread;
-				data[at + 7] = isShamashUpright(state.directionY) ? 1 : 0;
+		for (let side = 0, to = at + 4; side < tiles.length; ++side, to += 4) {
+			const { x, y, layer } = tiles[side];
+
+			data[to] = (x + size / 2) / shamashLayerSize;
+			data[to + 1] = (y + size / 2) / shamashLayerSize;
+			data[to + 2] = layer + darkness;
+			data[to + 3] = movingTiles[side];
+		}
+
+		if (isSingle) {
+			for (let axis = 0; axis < 3; ++axis) {
+				data[at + 8 + axis] = right[axis] * spread;
+				data[at + 12 + axis] = up[axis] * spread;
+				data[at + 16 + axis] = ahead[axis];
 			}
 		}
+
+		data[at + 28] = scale * movingSize;
+		data[at + 29] = movingSize / 2 / shamashLayerSize;
 	}
 
 	/**
@@ -492,7 +506,7 @@ export class ShamashShadows implements IShamashShadowsSource {
 	 * @param light defines the reference to the light.
 	 */
 	public getLightIndex(light: Light): number {
-		const state = this.lightsTexture ? this._statesByLight.get(light) : undefined;
+		const state = this._lamps.texture ? this._statesByLight.get(light) : undefined;
 		return state?.isDrawn ? state.index : -1;
 	}
 
@@ -504,9 +518,9 @@ export class ShamashShadows implements IShamashShadowsSource {
 	public bindToEffect(effect: Effect, names: { lights: string; atlas: string; info: string }): void {
 		this.prepareShadowMap();
 
-		effect.setTexture(names.lights, this.lightsTexture);
+		effect.setTexture(names.lights, this._lamps.texture);
 		effect.setDepthStencilTexture(names.atlas, this._shadowMap);
-		effect.setFloat4(names.info, this.firstRow, this.depthPrecision, 0, 0);
+		effect.setFloat4(names.info, this._lamps.firstRow, this.depthPrecision, 0, 0);
 	}
 
 	/**
@@ -1303,8 +1317,8 @@ export class ShamashShadows implements IShamashShadowsSource {
 					continue;
 				}
 
-				// All of them are in the first layer: the size is given in its place.
-				state.movingTiles[side] = packShamashTile(place.x, place.y, Math.log2(size / shamashTileUnit));
+				// All of them are in the first layer.
+				state.movingTiles[side] = packShamashTile(place.x, place.y);
 				++tilesCount;
 
 				const index = this._renderer.addTile({ ...place, layer: 0, size }, state.views[side]);
@@ -1430,10 +1444,6 @@ function isAround(state: IShamashLightState, spheres: Float32Array, index: numbe
  */
 function isAtSamePlace({ worlds: a }: IShamashCaster, { worlds: b }: IShamashCaster): boolean {
 	return Math.round(a[3] * 10) === Math.round(b[3] * 10) && Math.round(a[7] * 10) === Math.round(b[7] * 10) && Math.round(a[11] * 10) === Math.round(b[11] * 10);
-}
-
-function packTile({ x, y, layer }: IShamashTile): number {
-	return packShamashTile(x, y, layer);
 }
 
 function getLightStrength(light: Light): number {

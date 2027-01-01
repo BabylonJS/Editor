@@ -1,40 +1,23 @@
 import { Scene } from "@babylonjs/core/scene";
 import { Camera } from "@babylonjs/core/Cameras/camera";
-import { StorageBuffer } from "@babylonjs/core/Buffers/storageBuffer";
 import { Constants } from "@babylonjs/core/Engines/constants";
-import type { WebGPUEngine } from "@babylonjs/core/Engines/webgpuEngine";
 import { Light } from "@babylonjs/core/Lights/light";
 import { IShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator";
 import { ClusteredLightContainer } from "@babylonjs/core/Lights/Clustered/clusteredLightContainer";
 import { Effect } from "@babylonjs/core/Materials/effect";
+import { Material } from "@babylonjs/core/Materials/material";
 import { MaterialDefines } from "@babylonjs/core/Materials/materialDefines";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage";
-import { ShaderMaterial } from "@babylonjs/core/Materials/shaderMaterial";
 import { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
-import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture";
 import { RenderTargetTexture } from "@babylonjs/core/Materials/Textures/renderTargetTexture";
 
-import { rebindMaterials, recheckMaterials, releaseMaterials } from "./rebind";
+import { recheckMaterials, releaseMaterials } from "./rebind";
 import { ShamashShadows } from "./shadows";
 import { ShamashShadowGenerator } from "./generator";
-import { shamashBoundedLoopsDefine, shamashLampsBufferName } from "./shadow-functions";
+import { IClusteredLightContainerInternals, ShamashLamps } from "./lamps";
 import { installShamashLightShaders, needsShamashBoundedLoops } from "./light-shaders";
+import { shamashBoundedLoopsDefine, shamashCutoffDefine, shamashLampsBlockDefine, shamashLampsDefine, shamashSlicePacking, shamashTransparencyDefine } from "./shadow-functions";
 import { getDefaultShamashConfiguration, IShamashConfiguration, shamashMetadataKey } from "./types";
-
-/**
- * Defines what the clustered light container of Babylon.js keeps for itself.
- */
-interface IClusteredLightContainerInternals {
-	_camera: Camera | null;
-	_batchSize: number;
-	_sortedLights: Light[];
-	_tileMaskBatches: number;
-	_proxyMaterial: ShaderMaterial;
-	_lightDataBuffer: Float32Array;
-	_lightDataTexture: RawTexture;
-	_lightDataRenderId: number;
-	_updateLightData(): void;
-}
 
 /**
  * Defines the number of frames between two looks at the materials that still read shadows that are stopped.
@@ -42,38 +25,41 @@ interface IClusteredLightContainerInternals {
 const releaseFramesCount = 4;
 
 /**
- * Defines the texture that contains the lights. The second half of its rows contains the shadows of the lights of the first half.
+ * Defines the number of frames between two looks at what the materials need, while their number doesn't change.
  */
-class ShamashLightDataTexture extends RawTexture {
-	/**
-	 * Defines the buffer that contains the same thing, for the materials that read the shadows on WebGPU. Null on WebGL.
-	 */
-	public readonly buffer: StorageBuffer | null = null;
+const checkMaterialsFramesCount = 16;
 
-	private _onBeforeUpdate: () => void;
+/**
+ * Defines the materials that no light lights.
+ */
+const unlitMaterials: readonly string[] = ["ShaderMaterial", "SkyMaterial", "GridMaterial"];
 
-	public constructor(data: Float32Array, rowsCount: number, scene: Scene, onBeforeUpdate: () => void) {
-		super(data, 5, rowsCount, Constants.TEXTUREFORMAT_RGBA, scene, false, false, Constants.TEXTURE_NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_FLOAT);
+/**
+ * Defines the ways of blending a material that keep nothing of its color where it is transparent.
+ */
+const transparentAlphaModes: readonly number[] = [Constants.ALPHA_COMBINE, Constants.ALPHA_ADD];
 
-		this._onBeforeUpdate = onBeforeUpdate;
+/**
+ * Returns wether or not a material considers the range of the lights. The physical falloff, which most of the materials use, never ends.
+ */
+function isUsingRange(material: Material): boolean {
+	const { _lightFalloff, disableLighting } = material as unknown as { _lightFalloff?: number; disableLighting?: boolean };
+	return _lightFalloff !== 0 && !disableLighting;
+}
 
-		const engine = scene.getEngine();
-		if (engine.isWebGPU) {
-			this.buffer = new StorageBuffer(engine as WebGPUEngine, data.byteLength, Constants.BUFFER_CREATIONFLAG_WRITE, "ShamashLamps");
-			this.buffer.update(data);
-		}
+/**
+ * Sets a define of a material that may not have it yet.
+ */
+function setDefine(defines: MaterialDefines, name: string, value: boolean): void {
+	if (!!defines[name] === value) {
+		return;
 	}
 
-	public override update(data: ArrayBufferView): void {
-		this._onBeforeUpdate();
+	const isNew = defines[name] === undefined;
 
-		super.update(data);
-		this.buffer?.update(data as Float32Array);
-	}
-
-	public override dispose(): void {
-		this.buffer?.dispose();
-		super.dispose();
+	defines[name] = value;
+	if (isNew) {
+		defines.rebuild();
 	}
 }
 
@@ -94,18 +80,41 @@ export class Shamash extends ClusteredLightContainer {
 	 */
 	public readonly shadowsConfiguration: IShamashConfiguration = getDefaultShamashConfiguration();
 
+	/**
+	 * Defines the light, as computed by the materials, under which a light is considered not to light anything anymore. 0 to never consider it.
+	 *
+	 * Required for the container to have more than one tile or slice without any visible edge: the lights are put in them by their range, past which
+	 * they still light all the materials that use the physical falloff, which most of them do. With this, they are by how far they really light and
+	 * they fade out before the end.
+	 */
+	public lightCutoff: number = 0;
+
+	private _lamps: ShamashLamps | null = null;
+	private _lampsPromise: Promise<void> | null = null;
+
 	private _shadows: ShamashShadows | null = null;
 	private _shadowsPromise: Promise<void> | null = null;
 	private _shadowsAreAvailable: boolean = true;
 	private _shadowsStoppedFrames: number = 0;
 	private _shadowsPredicate: ((mesh: AbstractMesh) => boolean) | null = null;
-
-	private _boundedLoopsPromise: Promise<void> | null = null;
-	private _areLoopsBounded: boolean = false;
 	private _shadowsResolutionScale: number = 1;
 
-	private _shadowsDataTexture: ShamashLightDataTexture | null = null;
-	private _lastFilteringQuality: number | null = null;
+	/**
+	 * Defines what the materials need, and when it was last looked for.
+	 */
+	private _isRangeUsed: boolean = true;
+	private _canSkipTransparency: boolean = false;
+	private _checkedMaterialsCount: number = -1;
+	private _checkedMaterialsFrames: number = 0;
+
+	/**
+	 * Defines what the shaders of the materials depend on.
+	 */
+	private _areLoopsBounded: boolean = false;
+	private _isTransparencySkipped: boolean = false;
+	private _isBlockUsed: boolean = false;
+	private _isCutoffUsed: boolean = false;
+	private _filteringQuality: number | null = null;
 
 	/**
 	 * Constructor.
@@ -119,16 +128,12 @@ export class Shamash extends ClusteredLightContainer {
 		// Private in the container of Babylon.js, and called right before the lights are used by anything.
 		const internals = this._getInternals();
 		const updateLightData = internals._updateLightData.bind(this);
-		internals._updateLightData = () => {
-			this._updateShadows();
-			updateLightData();
-		};
+		internals._updateLightData = () => this._update(updateLightData);
 
 		lights.forEach((light) => this.addLight(light));
 
-		// With or without shadows.
-		if (this.isSupported && needsShamashBoundedLoops(this.getEngine())) {
-			this._boundedLoopsPromise = this._boundLoops();
+		if (this._needsLamps()) {
+			this._startLamps();
 		}
 	}
 
@@ -144,7 +149,7 @@ export class Shamash extends ClusteredLightContainer {
 	 */
 	public get volumetricShadows(): ShamashShadows | null {
 		const areEnabled = this.shadowsConfiguration.volumetricShadows && this.shadowEnabled && this.getScene().shadowsEnabled;
-		return areEnabled && this._shadows?.lightsTexture && this._needsShadows() ? this._shadows : null;
+		return areEnabled && this._lamps?.texture && this._needsShadows() ? this._shadows : null;
 	}
 
 	/**
@@ -168,7 +173,9 @@ export class Shamash extends ClusteredLightContainer {
 	 */
 	public async whenShadowsReadyAsync(): Promise<void> {
 		// Else the materials would be compiled twice.
-		await this._boundedLoopsPromise;
+		if (this._needsLamps()) {
+			await this._startLamps();
+		}
 
 		if (this._needsShadows()) {
 			await this._startShadows();
@@ -207,14 +214,35 @@ export class Shamash extends ClusteredLightContainer {
 		super.prepareLightSpecificDefines(defines, lightIndex);
 		ShamashShadowGenerator.ResetDefines(defines, lightIndex);
 
-		if (this._areLoopsBounded && !defines[shamashBoundedLoopsDefine]) {
-			const isNew = defines[shamashBoundedLoopsDefine] === undefined;
-
-			defines[shamashBoundedLoopsDefine] = true;
-			if (isNew) {
-				defines.rebuild();
-			}
+		if (!this._lamps) {
+			return;
 		}
+
+		if (!this.getEngine().isWebGPU) {
+			setDefine(defines, shamashLampsDefine, true);
+			setDefine(defines, `${shamashLampsDefine}${lightIndex}`, true);
+		}
+
+		setDefine(defines, shamashBoundedLoopsDefine, this._areLoopsBounded);
+		setDefine(defines, shamashTransparencyDefine, this._isTransparencySkipped);
+		setDefine(defines, shamashLampsBlockDefine, this._isBlockUsed);
+		setDefine(defines, shamashCutoffDefine, this._isCutoffUsed);
+		setDefine(defines, `${shamashCutoffDefine}${lightIndex}`, this._getCutoff() > 0);
+	}
+
+	/**
+	 * Gives to a material all that is the same for all the lights.
+	 * @param effect defines the reference to the effect of the material.
+	 * @param lightIndex defines the index of the container in the lights of the material.
+	 */
+	public override transferToEffect(effect: Effect, lightIndex: string): Light {
+		super.transferToEffect(effect, lightIndex);
+
+		if (this._lamps) {
+			this._uniformBuffer.updateFloat4("shadowsInfo", this._lamps.firstRow, this._shadows?.depthPrecision ?? 0, this._lamps.nearBatch, 0, lightIndex);
+		}
+
+		return this;
 	}
 
 	/**
@@ -224,10 +252,7 @@ export class Shamash extends ClusteredLightContainer {
 	 */
 	public override transferTexturesToEffect(effect: Effect, lightIndex: string): Light {
 		super.transferTexturesToEffect(effect, lightIndex);
-
-		if (this._shadowsDataTexture?.buffer) {
-			(this.getEngine() as WebGPUEngine).setStorageBuffer(`${shamashLampsBufferName}${lightIndex}`, this._shadowsDataTexture.buffer);
-		}
+		this._lamps?.bind(effect, lightIndex);
 
 		return this;
 	}
@@ -240,6 +265,9 @@ export class Shamash extends ClusteredLightContainer {
 		this._shadows = null;
 		this._shadowsAreAvailable = false;
 
+		this._lamps?.dispose();
+		this._lamps = null;
+
 		super.dispose(doNotRecurse, disposeMaterialAndTextures);
 	}
 
@@ -247,18 +275,18 @@ export class Shamash extends ClusteredLightContainer {
 	 * @internal
 	 */
 	public override _updateBatches(camera: Camera | null = null): RenderTargetTexture {
-		const tileMaskTexture = super._updateBatches(camera);
+		const updateBatches = () => super._updateBatches(camera);
 
 		// Called by the constructor of the container of Babylon.js, before anything of this class exists.
-		if (this._shadows) {
-			this._extendLightDataTexture(this._shadows);
-		}
-
-		return tileMaskTexture;
+		return this._lamps ? this._lamps.updateTiles(updateBatches, this._getCutoff()) : updateBatches();
 	}
 
 	private _getInternals(): IClusteredLightContainerInternals {
 		return this as unknown as IClusteredLightContainerInternals;
+	}
+
+	private _getShaderLanguage(): ShaderLanguage {
+		return this.getEngine().isWebGPU ? ShaderLanguage.WGSL : ShaderLanguage.GLSL;
 	}
 
 	private _needsShadows(): boolean {
@@ -268,35 +296,55 @@ export class Shamash extends ClusteredLightContainer {
 	}
 
 	/**
-	 * Has the materials compute the lights with loops whose number of iterations is known.
+	 * Returns wether or not the materials must read the lights as Shamash writes them. On WebGL they always do, as it is faster: on WebGPU most of
+	 * the difference comes from what only is for the lights that generate shadows.
 	 */
-	private async _boundLoops(): Promise<void> {
-		this._areLoopsBounded = await installShamashLightShaders(ShaderLanguage.GLSL, true);
-		if (this._areLoopsBounded && !this.isDisposed()) {
-			this._updateMaterials();
-		}
+	private _needsLamps(): boolean {
+		return this.isSupported && (!this.getEngine().isWebGPU || this.lightCutoff > 0 || this._needsShadows());
 	}
 
-	private _startShadows(): Promise<void> {
-		this._shadowsPromise ??= installShamashLightShaders(this.getEngine().isWebGPU ? ShaderLanguage.WGSL : ShaderLanguage.GLSL).then((isAvailable) => {
-			this._shadowsPromise = null;
-			this._shadowsAreAvailable &&= isAvailable;
+	/**
+	 * Returns the cutoff to use: there can't be more lights than what the slices can tell.
+	 */
+	private _getCutoff(): number {
+		return this.lights.length < shamashSlicePacking ? this.lightCutoff : 0;
+	}
 
-			if (!this._shadows && this._needsShadows()) {
-				this._shadows = new ShamashShadows(this, this.shadowsConfiguration);
-				this._shadows.resolutionScale = this._shadowsResolutionScale;
-				this._shadows.casters.predicate = this._shadowsPredicate;
+	private _startLamps(): Promise<void> {
+		this._lampsPromise ??= installShamashLightShaders(this._getShaderLanguage(), true).then((isAvailable) => {
+			if (isAvailable && !this.isDisposed()) {
+				this._areLoopsBounded = needsShamashBoundedLoops(this.getEngine());
+				this._lamps = new ShamashLamps(this.getScene(), this._getInternals());
 
-				// The materials that are compiled with the shadows must have them to read, whenever they are drawn. Done once the texture is made
-				// in case it has never been, or must be again: that's the case when the number of tiles has just been set.
-				if (this._getInternals()._tileMaskBatches > 0) {
-					this._extendLightDataTexture(this._shadows);
-				}
+				this._checkShaders(this._lamps);
 				this._updateMaterials();
 			}
 		});
 
+		return this._lampsPromise;
+	}
+
+	private _startShadows(): Promise<void> {
+		this._shadowsPromise ??= this._createShadows().finally(() => (this._shadowsPromise = null));
 		return this._shadowsPromise;
+	}
+
+	private async _createShadows(): Promise<void> {
+		// Says why in case they are not available.
+		const isAvailable = await installShamashLightShaders(this._getShaderLanguage());
+		this._shadowsAreAvailable &&= isAvailable;
+
+		await this._startLamps();
+
+		if (this._lamps && !this._shadows && this._needsShadows()) {
+			this._shadows = new ShamashShadows(this, this._lamps, this.shadowsConfiguration);
+			this._shadows.resolutionScale = this._shadowsResolutionScale;
+			this._shadows.casters.predicate = this._shadowsPredicate;
+
+			this._lamps.shadows = this._shadows;
+			this._checkShaders(this._lamps);
+			this._updateMaterials();
+		}
 	}
 
 	/**
@@ -317,6 +365,10 @@ export class Shamash extends ClusteredLightContainer {
 
 			shadows.dispose();
 			this._shadows = null;
+
+			if (this._lamps) {
+				this._lamps.shadows = null;
+			}
 		}
 	}
 
@@ -329,17 +381,37 @@ export class Shamash extends ClusteredLightContainer {
 	}
 
 	/**
-	 * Called for each camera that renders the scene, right before the lights are sorted and written.
+	 * Called for each camera that renders the scene, to have the lights sorted and written right before anything reads them.
+	 * @param updateLightData defines the function of Babylon.js that does it.
 	 */
-	private _updateShadows(): void {
+	private _update(updateLightData: () => void): void {
 		const scene = this.getScene();
 		const internals = this._getInternals();
 		const camera = internals._camera ?? scene.activeCamera;
 
-		if (!camera || internals._lightDataRenderId === scene.getRenderId() || this.getEngine().snapshotRendering) {
+		if (!camera || internals._lightDataRenderId === scene.getRenderId()) {
 			return;
 		}
 
+		// All is drawn as it was recorded while the snapshot rendering is enabled.
+		if (!this.getEngine().snapshotRendering) {
+			this._updateShadows(camera);
+
+			if (this._lamps) {
+				this._checkShaders(this._lamps);
+			} else if (this._needsLamps()) {
+				this._startLamps();
+			}
+		}
+
+		if (this._lamps) {
+			this._lamps.update(updateLightData, this._getCutoff(), this._isRangeUsed);
+		} else {
+			updateLightData();
+		}
+	}
+
+	private _updateShadows(camera: Camera): void {
 		if (!this._needsShadows()) {
 			if (this._shadows) {
 				this._stopShadows(this._shadows);
@@ -357,42 +429,61 @@ export class Shamash extends ClusteredLightContainer {
 			this._updateMaterials();
 		}
 
-		const { filteringQuality } = this.shadowsConfiguration;
-		if (this._lastFilteringQuality !== filteringQuality) {
-			this._lastFilteringQuality = filteringQuality;
-			this._updateMaterials();
-		}
-
-		if (scene.shadowsEnabled && this.shadowEnabled) {
+		if (this.getScene().shadowsEnabled && this.shadowEnabled) {
 			this._shadows.update(camera);
 		}
 	}
 
 	/**
-	 * Replaces the texture that contains the lights by one that can also contain their shadows.
+	 * Has the materials compiled again in case what their shaders depend on has changed.
 	 */
-	private _extendLightDataTexture(shadows: ShamashShadows): void {
-		const internals = this._getInternals();
-		const maxLights = internals._tileMaskBatches * internals._batchSize;
+	private _checkShaders(lamps: ShamashLamps): void {
+		const { filteringQuality } = this.shadowsConfiguration;
 
-		// Already done for the previous shadows in case they were stopped then started again.
-		shadows.firstRow = maxLights;
-		shadows.lightsTexture = this._shadowsDataTexture;
-		if (internals._lightDataTexture === this._shadowsDataTexture) {
+		// Most of the functions of the shaders are the same for all the containers they read, and they have a single block.
+		const containers = this.getScene().lights.filter((light): light is Shamash => light instanceof Shamash);
+		const isBlockUsed = lamps.canUseBlock && containers.length === 1;
+		const isCutoffUsed = containers.some((container) => container._getCutoff() > 0);
+
+		this._checkMaterials();
+
+		if (isBlockUsed) {
+			lamps.createBlock();
+		}
+
+		if (
+			this._isTransparencySkipped !== this._canSkipTransparency ||
+			this._isBlockUsed !== isBlockUsed ||
+			this._isCutoffUsed !== isCutoffUsed ||
+			(this._shadows && this._filteringQuality !== filteringQuality)
+		) {
+			this._isTransparencySkipped = this._canSkipTransparency;
+			this._isBlockUsed = isBlockUsed;
+			this._isCutoffUsed = isCutoffUsed;
+			this._filteringQuality = filteringQuality;
+			this._updateMaterials();
+		}
+	}
+
+	/**
+	 * Looks for what the materials need: as soon as there are more or less of them, else from time to time as a scene may have hundreds of them.
+	 */
+	private _checkMaterials(): void {
+		const { materials } = this.getScene();
+
+		if (this._checkedMaterialsCount === materials.length && ++this._checkedMaterialsFrames % checkMaterialsFramesCount !== 0) {
 			return;
 		}
 
-		const data = new Float32Array(maxLights * 2 * 20);
+		this._checkedMaterialsCount = materials.length;
+		this._isRangeUsed = false;
+		this._canSkipTransparency = true;
 
-		internals._lightDataTexture.dispose();
-		internals._lightDataBuffer = data;
-		internals._lightDataTexture = this._shadowsDataTexture = new ShamashLightDataTexture(data, maxLights * 2, this.getScene(), () => {
-			this._shadows?.writeLights(data, internals._sortedLights);
-		});
-		internals._lightDataTexture.name = `LightDataTexture_clustered_${this.name}`;
-		shadows.lightsTexture = this._shadowsDataTexture;
-		internals._proxyMaterial.setTexture("lightDataTexture", internals._lightDataTexture);
-
-		rebindMaterials(this.getScene());
+		for (const material of materials) {
+			if (!unlitMaterials.includes(material.getClassName())) {
+				this._isRangeUsed ||= isUsingRange(material);
+				this._canSkipTransparency &&= transparentAlphaModes.includes(material.alphaMode);
+			}
+		}
 	}
 }

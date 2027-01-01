@@ -870,6 +870,7 @@ export async function saveScene(editor: Editor, projectPath: string, scenePath: 
 					depthSlices: editor.layout.preview.clusteredLightContainer.depthSlices,
 					verticalTiles: editor.layout.preview.clusteredLightContainer.verticalTiles,
 					horizontalTiles: editor.layout.preview.clusteredLightContainer.horizontalTiles,
+					lightCutoff: editor.layout.preview.clusteredLightContainer.lightCutoff,
 					shadows: editor.layout.preview.clusteredLightContainer.shadowsConfiguration,
 					lights: editor.layout.preview.clusteredLightContainer.lights.map((light) => light.id),
 				},

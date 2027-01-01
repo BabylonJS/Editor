@@ -2,7 +2,6 @@ import { Matrix } from "@babylonjs/core/Maths/math.vector";
 import { Effect } from "@babylonjs/core/Materials/effect";
 import { MaterialDefines } from "@babylonjs/core/Materials/materialDefines";
 import { RenderTargetTexture } from "@babylonjs/core/Materials/Textures/renderTargetTexture";
-import { Light } from "@babylonjs/core/Lights/light";
 import { IShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator";
 
 import { ShamashFilteringQuality } from "./types";
@@ -13,10 +12,6 @@ import { shamashDefine, shamashFilterDefine } from "./shadow-functions";
  */
 export interface IShamashShadowsSource {
 	/**
-	 * Defines the reference to the clustered light container.
-	 */
-	readonly container: Light;
-	/**
 	 * Defines the reference to the texture that contains what is seen from the lights.
 	 */
 	readonly shadowMap: RenderTargetTexture;
@@ -25,14 +20,6 @@ export interface IShamashShadowsSource {
 	 * Defines wether or not the materials must not be compiled with the shadows anymore. Those that still are must have what they read.
 	 */
 	readonly areStopped: boolean;
-	/**
-	 * Defines the index, in what contains the lights, of the first row that contains their shadows.
-	 */
-	readonly firstRow: number;
-	/**
-	 * Defines what is removed from the depths before comparing them, for the precision of the texture.
-	 */
-	readonly depthPrecision: number;
 
 	/**
 	 * Makes sure the texture exists. Something can be drawn before the shadows of the frame, in a render target for example.
@@ -124,10 +111,7 @@ export class ShamashShadowGenerator implements IShadowGenerator {
 	public bindShadowLight(lightIndex: string, effect: Effect): void {
 		this._source.prepareShadowMap();
 
-		const { container, shadowMap, firstRow, depthPrecision } = this._source;
-
-		effect.setDepthStencilTexture(`shadowTexture${lightIndex}`, shadowMap);
-		container._uniformBuffer.updateFloat4("shadowsInfo", firstRow, depthPrecision, 0, 0, lightIndex);
+		effect.setDepthStencilTexture(`shadowTexture${lightIndex}`, this._source.shadowMap);
 	}
 
 	/**

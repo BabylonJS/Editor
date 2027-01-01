@@ -26,9 +26,9 @@ export const shamashFilterRadius = 0.66;
 export const shamashSoftnessSteps = 64;
 
 /**
- * Defines what a darkness of 1 is stored as, in the decimals of the number that contains the steps of the softness.
+ * Defines what a darkness of 1 is stored as, in the decimals of the layer of a tile: the textures round it to the nearest one.
  */
-export const shamashDarknessShare = 0.999;
+export const shamashDarknessShare = 0.49;
 
 /**
  * Defines the least share of a tile that is not used by the texels drawn around it, however soft the shadows are.
@@ -127,13 +127,12 @@ export function getShamashInnerShare(size: number, guard: number): number {
 }
 
 /**
- * Returns the address of a tile in the atlas, as the shaders read it.
- * @param x defines the horizontal position of the tile in its layer, in texels.
- * @param y defines the vertical position of the tile in its layer, in texels.
- * @param layer defines the layer that contains the tile.
+ * Returns the position of a tile in its layer, as the shaders read it.
+ * @param x defines the horizontal position of the tile, in texels.
+ * @param y defines the vertical position of the tile, in texels.
  */
-export function packShamashTile(x: number, y: number, layer: number): number {
-	return x / shamashTileUnit + (y / shamashTileUnit) * 64 + layer * 4096;
+export function packShamashTile(x: number, y: number): number {
+	return x / shamashTileUnit + (y / shamashTileUnit) * 64;
 }
 
 /**

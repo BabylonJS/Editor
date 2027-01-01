@@ -430,6 +430,7 @@ export async function loadScene(editor: Editor, projectPath: string, scenePath: 
 		editor.layout.preview.clusteredLightContainer.verticalTiles = config.clusteredLight.verticalTiles;
 		editor.layout.preview.clusteredLightContainer.depthSlices = config.clusteredLight.depthSlices;
 		editor.layout.preview.clusteredLightContainer.maxRange = config.clusteredLight.maxRange;
+		editor.layout.preview.clusteredLightContainer.lightCutoff = config.clusteredLight.lightCutoff ?? 0;
 
 		// The shadows are configured by the scene that is edited, not by the ones it links.
 		if (!options?.asLink) {

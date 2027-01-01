@@ -15,7 +15,8 @@ export function configureLights(scene: Scene, clusteredLightContainer?: Shamash)
 			clusteredLightContainer.depthSlices = clusteredLight.depthSlices;
 			clusteredLightContainer.maxRange = clusteredLight.maxRange;
 
-			// Scenes saved before the lights of the container were able to generate shadows don't have it.
+			// Scenes saved before these features don't have them.
+			clusteredLightContainer.lightCutoff = clusteredLight.lightCutoff ?? 0;
 			if (clusteredLight.shadows) {
 				Object.assign(clusteredLightContainer.shadowsConfiguration, normalizeShamashConfiguration(clusteredLight.shadows));
 			}

@@ -9,7 +9,10 @@ import "@babylonjs/core/Shaders/ShadersInclude/lightUboDeclaration";
 import "@babylonjs/core/Shaders/ShadersInclude/lightFragmentDeclaration";
 import "@babylonjs/core/Shaders/ShadersInclude/lightsFragmentFunctions";
 import "@babylonjs/core/Shaders/ShadersInclude/clusteredLightingFunctions";
+import "@babylonjs/core/Shaders/ShadersInclude/pbrBRDFFunctions";
 import "@babylonjs/core/Shaders/ShadersInclude/pbrClusteredLightingFunctions";
+import "@babylonjs/core/Shaders/ShadersInclude/pbrDirectLightingFunctions";
+import "@babylonjs/core/Shaders/ShadersInclude/pbrDirectLightingSetupFunctions";
 
 import "@babylonjs/core/ShadersWGSL/ShadersInclude/lightFragment";
 import "@babylonjs/core/ShadersWGSL/ShadersInclude/lightUboDeclaration";
@@ -50,6 +53,20 @@ describe("rendering/shamash/light-shaders", () => {
 			expect(used, name).toContain("for (int shamashBit=0; shamashBit<CLUSTLIGHT_BATCH; ++shamashBit)");
 			expect(used, name).not.toMatch(/while\s*\(|i<=batchRange\.y; i\+=1/);
 		}
+	});
+
+	// The same light is computed with less work, as long as Babylon.js computes it as expected.
+	test("should only compute the diffuse light itself when Babylon.js does it as expected", () => {
+		const { includes } = languages[0];
+		const own = "info.diffuse=computeShamashDiffuse(";
+
+		const patched = { ...includes };
+		expect(patchLightIncludes(patched, ShaderLanguage.GLSL)).toEqual([]);
+		expect(patched.pbrClusteredLightingFunctions).toContain(own);
+
+		const changed: Record<string, string> = { ...includes, pbrBRDFFunctions: includes.pbrBRDFFunctions.replace("return (f_ss+f_ms);", "return f_ss;") };
+		expect(patchLightIncludes(changed, ShaderLanguage.GLSL)).toEqual([]);
+		expect(changed.pbrClusteredLightingFunctions).not.toContain(own);
 	});
 
 	test.each(languages)("should only add $name code that is compiled when a light generates shadows", ({ language, includes }) => {

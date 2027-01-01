@@ -49,20 +49,18 @@ function getPointInSphere(random: () => number, radius: number): [number, number
 
 describe("rendering/shamash/views", () => {
 	describe("packShamashTile", () => {
-		test("should return an address the shaders can read", () => {
-			for (const [x, y, layer] of [
-				[0, 0, 0],
-				[64, 0, 1],
-				[1984, 1984, 255],
-				[512, 1024, 7],
+		test("should return a position the shaders can read", () => {
+			for (const [x, y] of [
+				[0, 0],
+				[64, 0],
+				[1984, 1984],
+				[512, 1024],
 			]) {
-				const address = packShamashTile(x, y, layer);
-				expect(Math.fround(address)).toBe(address);
+				const position = packShamashTile(x, y);
+				expect(Math.fround(position)).toBe(position);
 
-				const high = Math.floor(address / 4096);
-				const low = address - high * 4096;
-				const row = Math.floor(low / 64);
-				expect([(low - row * 64) * 64, row * 64, high]).toEqual([x, y, layer]);
+				const row = Math.floor(position / 64);
+				expect([(position - row * 64) * 64, row * 64]).toEqual([x, y]);
 			}
 		});
 	});
